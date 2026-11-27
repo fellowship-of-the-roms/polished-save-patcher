@@ -314,16 +314,20 @@ class Version11Tests(unittest.TestCase):
         self.assertEqual(set(result[saved("wOvercastRandomDay") + 1:saved("wCandyAmounts")]), {0})
         self.assertEqual(result[saved("wCandyAmounts"):saved("wWingAmounts")], data[saved("wCandyAmounts"):saved("wWingAmounts")])
 
-    def test_continue_rebuilds_stale_screen_and_objects(self):
+    def test_request_rebuild_preserves_stale_snapshot(self):
         data = self.base()
-        objects = slice(saved("wMapObjects"), saved("wObjectMasks"))
-        screen = slice(saved("wScreenSave"), saved("wScreenSave") + 30)
-        data[objects] = bytes([0xd5]) * (objects.stop - objects.start)
-        data[screen] = bytes(range(30))
+        screen = saved("wScreenSave")
+        scene_ptr = saved("wCurMapSceneScriptPointer")
+        snapshots = (slice(screen, screen + 30), slice(scene_ptr, scene_ptr + 2),
+                     slice(saved("wObjectFollow_Leader"), saved("wObjectStructsEnd")),
+                     slice(saved("wMapObjects"), saved("wVariableSprites")))
+        for region in snapshots:
+            data[region] = bytes([0xd5]) * (region.stop - region.start)
+        data[saved("wStatusFlags3")] &= ~2
         checksum_save(data)
         result = self.patch(data)
-        self.assertEqual(result[screen], data[screen])
-        self.assertEqual(result[objects], bytes(objects.stop - objects.start))
+        for region in snapshots:
+            self.assertEqual(result[region], data[region])
         self.assertTrue(result[saved("wStatusFlags3")] & 2)
 
     def test_map_translation_all_changed_pairs_and_sentinels(self):

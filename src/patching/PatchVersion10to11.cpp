@@ -268,18 +268,9 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	// The player is upstairs, outside both transports. No arrival is pending.
 	save11.setByte(player("wSeagallopFerryGatesSceneID"), 0);
 	save11.setByte(player("wCableCarGatesSceneID"), 0);
-	// Discard the incompatible object snapshot before the ROM rebuilds the map.
-	clear(save11, player("wObject1Struct"), player("wObjectStructsEnd"));
-	clear(save11, player("wMapObjects"), player("wObjectMasks")); // includes padding from packing 21 objects
-	clear(save11, player("wObjectMasks"), player("wVariableSprites"));
-	save11.setByte(player("wPlayerStepType"), 0); // STEP_TYPE_RESET
-	save11.setByte(player("wPlayerState"), 0); // walking indoors
-	save11.setByte(player("wPlayerFlags") + 1, save11.getByte(player("wPlayerFlags") + 1) & ~0x98);
-	save11.setByte(player("wPlayerPalette"), save11.getByte(player("wPlayerPalette")) & ~0x10);
-	save11.setByte(player("wObjectFollow_Leader"), 0xff);
-	save11.setByte(player("wObjectFollow_Follower"), 0xff);
-	save11.setByte(player("wFollowerMovementQueueLength"), 0);
-	save11.setWord(player("wCurMapSceneScriptPointer"), 0);
+	// Continue rebuilds the object snapshot. These two persistent fields select
+	// indoor walking and the normal upstairs scene after the rebuild.
+	save11.setByte(player("wPlayerState"), 0);
 	save11.setByte(player("wPokecenter2FSceneID"), 0);
 	for (auto address = player("wVariableSprites"); address < player("wStatusFlags3"); ++address) {
 		if (save11.getByte(address) == 0xef) save11.setByte(address, 0xee); // SPRITE_MON_ICON
