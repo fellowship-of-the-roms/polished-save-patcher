@@ -77,20 +77,20 @@ def main():
         assert read(repo, OLD_REV, path) == read(repo, NEW_REV, path), path
     print("Stable saved indexes: moves, natures, phones, decorations, TMs/HMs, facility modes and Buena passwords")
 
-    # Continue restores wScreenSave over the map. Existing upstairs block IDs
-    # therefore need to keep their geometry/collisions, even if graphics change.
-    for path in ("maps/JohtoPokeCenter2F.ablk", "maps/KantoPokeCenter2F.ablk"):
-        blobs = [subprocess.check_output(["git", "-C", str(repo), "show", f"{rev}:{path}"])
-                 for rev in (OLD_REV, NEW_REV)]
-        assert blobs[0] == blobs[1], path
-    old_collision = read(repo, OLD_REV, "data/tilesets/pokecenter_collision.asm")
-    new_collision = read(repo, NEW_REV, "data/tilesets/pokecenter_collision.asm")
-    assert new_collision.startswith(old_collision)
-    print("Upstairs saved screen: both blockmaps unchanged; existing collision entries unchanged")
+    # The new Continue path reloads both upstairs blockmaps. Check the
+    # changed block at offset 8 in each region.
+    for region, blocks in (("Johto", (0x24, 0x15)), ("Kanto", (0x34, 0x1d))):
+        path = f"maps/{region}PokeCenter2F.ablk"
+        old, new = [subprocess.check_output(["git", "-C", str(repo), "show", f"{rev}:{path}"])
+                    for rev in (OLD_REV, NEW_REV)]
+        assert (old[8], new[8]) == blocks and new == old[:8] + new[8:9] + old[9:], path
+    print("Both upstairs maps replace one block and reload from ROM on patched Continue")
 
     # Discovered via gh pr list --state merged --label version/minor. Check
     # ancestry, not merge dates: #1301 predates the tag date but is absent from it.
     for number, commit, in_old in (
+        (1703, "63c0913792638167fcb4984a5d2c42b81a05718c", False),
+        (1694, "42f133a474d4d3a13bd2daef02d46dcbff0093c3", False),
         (1566, "9b25b5273f11942ef7013b28ce04272035a24da8", False),
         (1313, "88efa64840fd0b0f36386ae0f36db8af78616ff9", False),
         (1301, "c91896377b05bea2d1fa5e55770e506b366b6a22", False),

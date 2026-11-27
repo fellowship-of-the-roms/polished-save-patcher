@@ -4,7 +4,7 @@
 Usage: python3 tools/audit_v11_scenes.py /path/to/polishedcrystal
 Reads both revisions with git archive; no checkout or network access is needed.
 This is a source audit, not a proof of gameplay correctness. Coordinate changes
-are deliberately ignored here; the migration requires the unchanged upstairs.
+are checked separately; the migration requires a save on the shared upstairs.
 """
 
 import io
@@ -111,20 +111,22 @@ def main():
     assert constants["SCENE_BURNEDTOWER1F_MEET_EUSINE"] == 0
     assert constants["SCENE_OLIVINECITY_RIVAL_ENCOUNTER"] == 0
 
-    # Every existing map-scene binding retains its saved field. Added aliases
-    # share existing state; they do not allocate uninitialized scene bytes.
+    # Check every existing binding, including the three consolidated ferry scenes.
     old_vars, new_vars = [dict(re.findall(r"^\s+scene_var (\w+),\s*(\w+)",
                             read(repo, rev, "data/maps/scenes.asm"), re.M)) for rev in (OLD_REV, NEW_REV)]
     ram_aliases = {
         "wFarawayIslandSceneID": "wFarawayIslandSouthSceneID",
         "wUndergroundPathSwitchRoomEntrancesSceneID": "wGoldenrodUndergroundSwitchRoomSceneID",
     }
+    for gate in ("Navel", "Shamouti", "Vermilion"):
+        ram_aliases[f"wSeagallopFerry{gate}GateSceneID"] = "wSeagallopFerryGatesSceneID"
+    assert new_vars["ROUTE_3_CABLE_CAR_GATE"] == new_vars["MOUNT_MOON_SQUARE_CABLE_CAR_GATE"] == "wCableCarGatesSceneID"
     for name, field in old_vars.items():
         assert new_vars[RENAMES.get(name, name)] == ram_aliases.get(field, field), name
     assert new_vars["ROUTE_23_SOUTH"] == new_vars["ROUTE_23_NORTH"] == "wRoute23SceneID"
     assert new_vars["CERULEAN_CITY"] == new_vars["ROUTE_24"] == "wRoute24SceneID"
     print(f"Checked {checked} maps with scene commands and all {len(old_vars)} existing scene bindings")
-    print("Required scene conversions: Burned Tower 1->2, 2->3; Olivine 1->2")
+    print("Required conversions: Burned Tower 1->2, 2->3; Olivine 1->2; ferry and cable-car gates idle")
 
 
 if __name__ == "__main__":

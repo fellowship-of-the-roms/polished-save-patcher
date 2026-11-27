@@ -11,11 +11,12 @@ import sys
 from pathlib import Path
 
 OLD_REV = "3fa43192379df5c3e7b09a08e4d5d79af4f02f42"  # v3.2.3
-NEW_REV = "aff9285473a13dd7946e4f689cc29071012cf397"  # audited master, SAVE_VERSION 11
+NEW_REV = "63c0913792638167fcb4984a5d2c42b81a05718c"  # audited master, SAVE_VERSION 11
 
 # Renames, merges, and splits. Current-position conversion is deliberately
 # restricted to POKECENTER_2F; these mappings cover persistent map references.
 RENAMES = {
+    "ROUTE_3_POKECENTER_1F": "ROUTE_3_CABLE_CAR_GATE",
     "WAREHOUSE_ENTRANCE": "GOLDENROD_UNDERGROUND",
     "UNDERGROUND_PATH_SWITCH_ROOM_ENTRANCES": "GOLDENROD_UNDERGROUND_SWITCH_ROOM",
     "UNDERGROUND_WAREHOUSE": "GOLDENROD_UNDERGROUND_WAREHOUSE",
@@ -72,13 +73,13 @@ def generate(repo):
             values = ", ".join(map(str, before + after))
             label = name if name == target else f"{name} -> {target}"
             lines.append(f"\t{{{values}}}, // {label}")
-    lines += ["};", "", "struct CenterWarp { uint8_t group, number, warp, outsideGroup, outsideNumber, outsideWarp; };",
+    lines += ["};", "", "struct CenterWarp { uint8_t group, number, warp, outsideGroup, outsideNumber, outsideWarp; bool relocated = false; };",
               "constexpr CenterWarp centerWarps[] = {"]
     # Map names in data/maps/maps.asm correspond positionally to map_constants.
     names = re.findall(r"^\s+map\s+(\w+),", read(repo, NEW_REV, "data/maps/maps.asm"), re.M)
     assert len(names) == len(new)
     for name, (_, pair) in zip(names, new.items()):
-        if "Poke" not in name:
+        if "Poke" not in name and name != "Route3CableCarGate":
             continue
         source = read(repo, NEW_REV, f"maps/{name}.asm")
         warps = re.findall(r"^\s+warp_event\s+[^,]+,\s*[^,]+,\s*(\w+),\s*(-?\d+)", source, re.M)
@@ -86,11 +87,11 @@ def generate(repo):
             if dest == "POKECENTER_2F" and name != "PokeCenter2F":
                 outside = new[warps[0][0]]
                 lines.append(f"\t{{{pair[0]}, {pair[1]}, {index}, {outside[0]}, {outside[1]}, {warps[0][1]}}}, // {name}")
-        if name == "SnowtopPokeCenter1F":
+        if name in ("SnowtopPokeCenter1F", "Route3CableCarGate"):
             # The upstairs was removed; return to the entrance of the same center.
             assert all(dest != "POKECENTER_2F" for dest, _ in warps)
             outside = new[warps[0][0]]
-            lines.append(f"\t{{{pair[0]}, {pair[1]}, 1, {outside[0]}, {outside[1]}, {warps[0][1]}}}, // {name}: stairs removed; use entrance")
+            lines.append(f"\t{{{pair[0]}, {pair[1]}, 1, {outside[0]}, {outside[1]}, {warps[0][1]}, true}}, // {name}: stairs removed; use entrance")
     lines += ["};", "", "} // namespace patchVersion10to11Namespace", ""]
     return "\n".join(lines)
 

@@ -21,7 +21,11 @@ constexpr unsigned OLD_DEX_BITS = 0x189;
 constexpr unsigned SPAWN_INSERT_BIT = 15;
 constexpr unsigned OLD_SPAWN_BITS = 34;
 constexpr unsigned FIRST_NEW_EVENT = 2259;
-constexpr unsigned LAST_NEW_EVENT = 2286;
+constexpr unsigned LAST_NEW_EVENT = 2295;
+constexpr unsigned BEAT_ELITE_FOUR = 73, DECO_ABRA_DOLL = 589;
+constexpr unsigned FOUGHT_HO_OH = 671, FOUGHT_SUICUNE = 717, GOT_RAINBOW_WING = 718;
+constexpr unsigned TOWER_EUSINE_HIDDEN = 2154, HOUSE_EUSINE_HIDDEN = 2156;
+constexpr unsigned EUSINE_LEFT = 2291, EUSINE_ENCOUNTER = 2292, EUSINE_FAREWELL = 2293;
 constexpr unsigned FIRST_SWITCH_EVENT = 606;
 constexpr unsigned LAST_SWITCH_EVENT = 620;
 constexpr unsigned EMERGENCY_SWITCH_EVENT = 609;
@@ -183,6 +187,7 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		if (candidate.group == save11.getByte(map("wBackupMapGroup"))
 			&& candidate.number == save11.getByte(map("wBackupMapNumber"))) center = &candidate;
 	}
+	const bool redirected = !center || center->relocated;
 	if (!center) {
 		// Older patch chains sometimes returned to the player's house. A known
 		// center also avoids using stale warp indexes from removed/split maps.
@@ -195,6 +200,9 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		}
 	}
 	if (!center) return false;
+	// The ROM consumes these two previously unused bits on Continue.
+	const auto status = player("wStatusFlags3");
+	save11.setByte(status, (save10.getByte(status) & ~0x06) | (redirected ? 0x06 : 0x02));
 	save11.setByte(map("wBackupMapGroup"), center->group);
 	save11.setByte(map("wBackupMapNumber"), center->number);
 	save11.setByte(map("wBackupWarpNumber"), center->warp);
@@ -206,6 +214,22 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	// Newly allocated events must not inherit unused bits from an old save.
 	const auto events = player("wEventFlags");
 	for (unsigned bit = FIRST_NEW_EVENT; bit <= LAST_NEW_EVENT; ++bit) flag(save11, events, bit, false);
+	// Old tower visibility cannot distinguish a farewell from a missed encounter.
+	const auto caught = save10.getByte(player("wPlayerCaught"));
+	const bool suicune = flag(save10, events, FOUGHT_SUICUNE);
+	const bool eligible = flag(save10, events, GOT_RAINBOW_WING)
+		|| (flag(save10, events, BEAT_ELITE_FOUR) && (caught & 0x1c) == 0x1c);
+	const bool farewell = flag(save10, events, DECO_ABRA_DOLL);
+	const bool encounter = farewell || (caught & 1) || flag(save10, events, FOUGHT_HO_OH);
+	const bool left = encounter || (suicune && flag(save10, events, HOUSE_EUSINE_HIDDEN) && eligible);
+	flag(save11, events, EUSINE_LEFT, left);
+	flag(save11, events, EUSINE_ENCOUNTER, encounter);
+	flag(save11, events, EUSINE_FAREWELL, farewell);
+	flag(save11, events, HOUSE_EUSINE_HIDDEN, !suicune || left);
+	flag(save11, events, TOWER_EUSINE_HIDDEN, !encounter || farewell);
+	js_info << "Eusine: " << (farewell ? "farewell complete" : encounter ? "farewell pending"
+		: left ? "left Celadon" : suicune ? "researching at home" : "searching for Suicune")
+		<< ". Earlier encounters lost to a League reset may be unrecoverable." << std::endl;
 	flag(save11, events, BETA_IN_NAVEL_ROCK_EVENT, true);
 	flag(save11, events, FIREBREATHER_ASHES_EVENT, true);
 	// The new avatar's time-travel double is never visible for an old avatar.
@@ -241,10 +265,12 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		save11.setByte(address, save11.getByte(address) & ~0x20); // NO_TEXT_PAUSE_F
 	}
 
-	// Continue reloads map headers but keeps saved objects and their script
-	// pointers. Remove the NPC cache until the player exits and re-enters.
+	// The player is upstairs, outside both transports. No arrival is pending.
+	save11.setByte(player("wSeagallopFerryGatesSceneID"), 0);
+	save11.setByte(player("wCableCarGatesSceneID"), 0);
+	// Discard the incompatible object snapshot before the ROM rebuilds the map.
 	clear(save11, player("wObject1Struct"), player("wObjectStructsEnd"));
-	clear(save11, player("wMap1Object"), player("wMapObjectsEnd"));
+	clear(save11, player("wMapObjects"), player("wObjectMasks")); // includes padding from packing 21 objects
 	clear(save11, player("wObjectMasks"), player("wVariableSprites"));
 	save11.setByte(player("wPlayerStepType"), 0); // STEP_TYPE_RESET
 	save11.setByte(player("wPlayerState"), 0); // walking indoors

@@ -88,7 +88,8 @@ class Version11Tests(unittest.TestCase):
             scene_names = [name for name in SYM if name.startswith("w") and name.endswith("SceneID")
                            and SYM[name][0] == SYM["wPlayerData"][0]
                            and SYM["wPlayerData"][1] <= SYM[name][1] < SYM["wPlayerDataEnd"][1]
-                           and name not in ("wBurnedTower1FSceneID", "wOlivineCitySceneID", "wPokecenter2FSceneID")]
+                           and name not in ("wBurnedTower1FSceneID", "wOlivineCitySceneID", "wPokecenter2FSceneID",
+                                            "wSeagallopFerryGatesSceneID", "wCableCarGatesSceneID")]
             for index, name in enumerate(scene_names):
                 source[saved(name)] = index % 9
             checksum_save(source)
@@ -99,10 +100,40 @@ class Version11Tests(unittest.TestCase):
             for name in scene_names:
                 self.assertEqual(output[saved(name)], source[saved(name)], name)
 
+    def test_eusine_milestones(self):
+        events = saved("wEventFlags")
+        for mask in range(256):
+            beasts, league, wing, suicune, hidden, native = (
+                mask & 7, mask & 8, mask & 16, mask & 32, mask & 64, mask & 128)
+            for doll, fought in ((False, False), (True, False), (False, True)):
+                data = self.base()
+                data[saved("wPlayerCaught")] = beasts << 2 | bool(native)
+                for bit, value in ((73, league), (589, doll), (671, fought), (717, suicune),
+                                   (718, wing), (2154, mask & 1), (2156, hidden),
+                                   (2291, mask & 1), (2292, mask & 2), (2293, mask & 4)):
+                    setflag(data, events, bit, value)
+                checksum_save(data)
+                result = self.patch(data)
+                if doll:
+                    expected = (1, 1, 1, 1, 1)
+                elif native or fought:
+                    expected = (1, 1, 0, 0, 1)
+                elif suicune and hidden and (wing or league and beasts == 7):
+                    expected = (1, 0, 0, 1, 1)
+                else:
+                    expected = (0, 0, 0, 1, not suicune)
+                self.assertEqual(tuple(getflag(result, events, i) for i in
+                                       (2291, 2292, 2293, 2154, 2156)), expected)
+                for bit in (73, 589, 671, 717, 718, 1854, 2143, 2146):
+                    self.assertEqual(getflag(result, events, bit), getflag(data, events, bit))
+                self.assertEqual(result[saved("wPlayerCaught")], data[saved("wPlayerCaught")])
+
     def test_saved_layout_matches_version10(self):
         old = symbols(ROOT / "resources/version10/version10.sym")
         aliases = {
             "wUndergroundSwitchPositions": "wFollowInSync",
+            "wSeagallopFerryNavelGateSceneID": "wSeagallopFerryGatesSceneID",
+            "wSeagallopFerryShamoutiGateSceneID": "wCableCarGatesSceneID",
             "wFarawayIslandSceneID": "wFarawayIslandSouthSceneID",
             "wUndergroundPathSwitchRoomEntrancesSceneID": "wGoldenrodUndergroundSwitchRoomSceneID",
         }
@@ -112,6 +143,17 @@ class Version11Tests(unittest.TestCase):
             for first, last in (("wOptions3", "wOptionsEnd"), ("wPlayerData", "wPlayerDataEnd"), ("wCurMapData", "wCurMapDataEnd"),
                                 ("wPokemonData", "wPokemonDataEnd")):
                 if bank == old[first][0] and old[first][1] <= address <= old[last][1]:
+                    if old["wMapObjects"][1] <= address <= old["wMapObjectsEnd"][1] and name != "wObjectMasks":
+                        # Every object loses its separate type byte. Padding absorbs all 21 bytes.
+                        if name == "wMapObjectsEnd":
+                            self.assertEqual(SYM[name][1], address - 21)
+                        else:
+                            slot, field = divmod(address - old["wMapObjects"][1], 14)
+                            self.assertEqual(SYM[name][1], address - slot - int(field >= 8), name)
+                        continue
+                    if name == "wSeagallopFerryVermilionGateSceneID":
+                        self.assertEqual(address, SYM["wCableCarGatesSceneID"][1] + 1)
+                        continue
                     destination = aliases.get(name, name)
                     self.assertEqual(address - old[first][1], SYM[destination][1] - SYM[first][1], name)
 
@@ -259,7 +301,9 @@ class Version11Tests(unittest.TestCase):
         result = self.patch(data)
         for bit in range(606, 621):
             self.assertEqual(getflag(result, events, bit), bit == 620)
-        for bit in range(2259, 2287):
+        for bit in range(2259, 2296):
+            if bit in (2291, 2292, 2293):  # checked with controlled story evidence below
+                continue
             self.assertEqual(getflag(result, events, bit), bit in (2259, 2261, 2270))
         self.assertTrue(getflag(result, events, 1070))
         self.assertFalse(getflag(result, events, 2268))  # new Dick is a different trainer
@@ -269,6 +313,18 @@ class Version11Tests(unittest.TestCase):
         self.assertEqual(result[saved("wOvercastRandomDay")], 255)
         self.assertEqual(set(result[saved("wOvercastRandomDay") + 1:saved("wCandyAmounts")]), {0})
         self.assertEqual(result[saved("wCandyAmounts"):saved("wWingAmounts")], data[saved("wCandyAmounts"):saved("wWingAmounts")])
+
+    def test_continue_rebuilds_stale_screen_and_objects(self):
+        data = self.base()
+        objects = slice(saved("wMapObjects"), saved("wObjectMasks"))
+        screen = slice(saved("wScreenSave"), saved("wScreenSave") + 30)
+        data[objects] = bytes([0xd5]) * (objects.stop - objects.start)
+        data[screen] = bytes(range(30))
+        checksum_save(data)
+        result = self.patch(data)
+        self.assertEqual(result[screen], data[screen])
+        self.assertEqual(result[objects], bytes(objects.stop - objects.start))
+        self.assertTrue(result[saved("wStatusFlags3")] & 2)
 
     def test_map_translation_all_changed_pairs_and_sentinels(self):
         # Generated map table is source-derived, not the C++ translation logic.
@@ -371,15 +427,22 @@ class Version11Tests(unittest.TestCase):
 
     def test_return_warps_including_removed_snowtop_stairs(self):
         # Old Indigo map 16:3 moved to 16:5; Snowtop 36:5 lost its upstairs.
-        for before, after, warp in (((16, 3), (16, 5), 3), ((36, 5), (36, 5), 1), ((0, 0), (11, 24), 4)):
+        for before, after, warp in (((16, 3), (16, 5), 3), ((36, 5), (36, 5), 1),
+                                    ((14, 3), (14, 3), 1), ((0, 0), (11, 24), 4)):
             data = self.base()
             data[saved("wJohtoBadges")] |= 4
             data[saved("wBackupMapGroup"):saved("wBackupMapGroup") + 2] = bytes(before)
             data[saved("wBackupWarpNumber")] = 250
+            data[saved("wStatusFlags3")] = 0xfd
+            for field in ("wCableCarGatesSceneID", "wSeagallopFerryGatesSceneID"):
+                data[saved(field)] = 1
             checksum_save(data)
             result = self.patch(data)
             self.assertEqual(result[saved("wBackupMapGroup"):saved("wBackupMapGroup") + 2], bytes(after))
             self.assertEqual(result[saved("wBackupWarpNumber")], warp)
+            self.assertEqual(result[saved("wStatusFlags3")], 0xfb if before == (16, 3) else 0xff)
+            for field in ("wCableCarGatesSceneID", "wSeagallopFerryGatesSceneID"):
+                self.assertEqual(result[saved(field)], 0)
         data[saved("wJohtoBadges")] = 0
         checksum_save(data)
         result = self.patch(data)
