@@ -238,6 +238,30 @@ class Version11Tests(unittest.TestCase):
         expected.insert(15, expected[14])
         self.assertEqual([getflag(result, address, i) for i in range(40)], expected + [False] * 5)
 
+    def test_league_gate_flypoint_from_released_story_progress(self):
+        visited = saved("wVisitedSpawns")
+        for indigo in (False, True):
+            for gate in (0, 1, 2, 255):
+                for route23 in (*range(10), 255):
+                    data = self.base()
+                    setflag(data, visited, 14, indigo)
+                    data[saved("wPokemonLeagueGateSceneID")] = gate
+                    data[saved("wRoute23SceneID")] = route23
+                    checksum_save(data)
+                    result = self.patch(data)
+                    self.assertEqual(getflag(result, visited, 15),
+                                     indigo or gate == 1 or 1 <= route23 <= 8)
+                    self.assertEqual(getflag(result, visited, 14), indigo)
+
+    def test_continue_requires_one_recognized_save_copy(self):
+        pairs = ((97, 127), (99, 127), (0, 127), (97, 0))
+        for primary in pairs:
+            for backup in pairs:
+                data = self.base()
+                for prefix, pair in (("s", primary), ("sBackup", backup)):
+                    data[sram(prefix + "CheckValue1")], data[sram(prefix + "CheckValue2")] = pair
+                self.patch(data, success=primary in pairs[:2] or backup in pairs[:2])
+
     def test_forms_in_every_saved_pokemon_format(self):
         data = self.base()
         records = []

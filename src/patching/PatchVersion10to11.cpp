@@ -35,6 +35,11 @@ constexpr unsigned CINNABAR_LAB_BETA_EVENT = 2261;
 constexpr unsigned BEAT_CHUCK = 745, BOULDERS_IN_CIANWOOD_GYM = 2265;
 constexpr unsigned FIREBREATHER_ASHES_EVENT = 2270;
 
+bool hasSaveMarkers(uint8_t first, uint8_t second) {
+	// CheckPrimarySaveFile and CheckBackupSaveFile also accept the legacy 99.
+	return (first == 97 || first == 99) && second == 127;
+}
+
 void clear(SaveBinary& save, uint32_t start, uint32_t end) {
 	for (auto address = start; address < end; ++address) save.setByte(address, 0);
 }
@@ -115,6 +120,11 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		js_error << "The v3.3.0 migration requires a version 10 save." << std::endl;
 		return false;
 	}
+	if (!hasSaveMarkers(save10.getByte(sram("sCheckValue1")), save10.getByte(sram("sCheckValue2")))
+		&& !hasSaveMarkers(save10.getByte(sram("sBackupCheckValue1")), save10.getByte(sram("sBackupCheckValue2")))) {
+		js_error << "Neither save copy has the markers required for Continue." << std::endl;
+		return false;
+	}
 	if (save10.getWord(sram("sChecksum")) != calculateSaveChecksum(save10, sram("sGameData"), sram("sGameDataEnd"))
 		|| save10.getWord(sram("sBackupChecksum")) != calculateSaveChecksum(save10, sram("sBackupGameData"), sram("sBackupGameDataEnd"))) {
 		js_error << "Primary or backup checksum mismatch. Re-save in v3.2.3 before patching." << std::endl;
@@ -140,8 +150,12 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		insertFlag(save10, save11, pokemon(name), DEX_INSERT_BIT, OLD_DEX_BITS, 50);
 	}
 	insertFlag(save10, save11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, OLD_SPAWN_BITS, 5);
-	// An existing Indigo Plateau Fly point proves the League approach was reached.
-	flag(save11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, flag(save10, map("wVisitedSpawns"), 14));
+	// The gate officer and Route 23 badge checks record visits before Indigo Plateau.
+	const auto badgeChecks = save10.getByte(player("wRoute23SceneID"));
+	const bool visitedLeagueGate = flag(save10, map("wVisitedSpawns"), 14)
+		|| save10.getByte(player("wPokemonLeagueGateSceneID")) == 1
+		|| (badgeChecks >= 1 && badgeChecks <= 8);
+	flag(save11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, visitedLeagueGate);
 
 	js_info << "Updating Arbok forms in the party, Day Care, boxes, and Hall of Fame..." << std::endl;
 	for (unsigned i = 0; i < PARTY_LENGTH; ++i) {
