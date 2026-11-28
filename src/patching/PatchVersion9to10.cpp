@@ -5,125 +5,106 @@
 #include "core/SymbolDatabase.h"
 #include "core/Logging.h"
 #include "core/SymbolDatabaseContents.h"
+#include <iterator>
 
 namespace patchVersion9to10Namespace {
 
-	bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
-		// copy the old save file to the new save file
-		save10 = save9;
+namespace {
 
-		// create the iterators
-		SaveBinary::Iterator it9(save9, 0);
-		SaveBinary::Iterator it10(save10, 0);
+/// State for one v9 to v10 conversion.
+struct Migration {
+	SaveBinary& source;
+	SaveBinary& target;
+	const SymbolDatabase sym9{version9_sym_data, version9_sym_len};
+	const SymbolDatabase sym10{version10_sym_data, version10_sym_len};
+	SaveBinary::Iterator it9{source, 0};
+	SaveBinary::Iterator it10{target, 0};
+	SourceDest sd{it9, it10, sym9, sym10};
 
-		// Load the version 9 and 10 sym files
-		SymbolDatabase sym9(version9_sym_data, version9_sym_len);
-		SymbolDatabase sym10(version10_sym_data, version10_sym_len);
+	bool validate() const { return validateLegacySave(source, sym9); }
+	void patchOptions();
+	void patchMagikarpRecord();
+	void patchEventsAndMail();
+	void prepareContinue();
+	void finish();
+};
 
-		SourceDest sd = { it9, it10, sym9, sym10 };
+/// Reverse the text-delay encoding and request the new initial options on Continue.
+void Migration::patchOptions() {
+	const auto address = sym10.getOptionsAddress("wOptions1");
+	const auto options = it10.getByte(address);
+	const uint8_t delay = options & TEXT_DELAY_MASK;
+	static constexpr const char* speeds[] = {"instant", "fast", "medium", "slow"};
+	static_assert(std::size(speeds) == TEXT_DELAY_MASK + 1);
+	js_info << "Text speed is set to " << speeds[delay] << "." << std::endl;
+	it10.setByte(address, (options & ~TEXT_DELAY_MASK) | (TEXT_DELAY_MASK - delay));
 
-		if (!GameDataBlocks(sym9).verify(save9)) return false;
+	const auto initialOptions = sym10.getOptionsAddress("wInitialOptions2");
+	it10.resetBit(initialOptions, NO_EXP_OPT);
+	it10.setBit(initialOptions, RESET_INIT_OPTS);
+}
 
-		// check if the player is in the PKMN Center 2nd Floor
-		uint8_t map_group = it9.getByte(sym9.getMapDataAddress("wMapGroup"));
+/// Update Ralph's default Magikarp length while preserving player records.
+void Migration::patchMagikarpRecord() {
+	constexpr uint16_t RALPH_LENGTH_MM_V9 = 774;
+	constexpr uint16_t RALPH_LENGTH_MM_V10 = 1067;
+	it9.seek(sym9.getPokemonDataAddress("wMagikarpRecordHoldersName"));
+	bool isRalph = true;
+	for (size_t i = 0; i < sizeof(ralphName); i++) {
+		if (it9.getByte() != ralphName[i]) {
+			isRalph = false;
+			break;
+		}
 		it9.next();
-		uint8_t map_num = it9.getByte();
-		if (map_group != MON_CENTER_2F_GROUP || map_num != MON_CENTER_2F_MAP) {
-			js_error << "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
-			return false;
-		}
-
-		js_info << "Patching text speed..." << std::endl;
-		uint8_t opt1_byte = it10.getByte(sym10.getOptionsAddress("wOptions1"));
-		uint8_t originalBits = opt1_byte & TEXT_DELAY_MASK;
-		// write a case to print what is set
-		uint8_t reversedBits = TEXT_DELAY_MASK - originalBits;
-		switch (originalBits) {
-		case 0x00:
-			js_info << "Text speed is set to instant." << std::endl;
-			if (reversedBits != 0x03) {
-				js_error << "Text speed is set to an invalid value." << std::endl;
-			}
-			break;
-		case 0x01:
-			js_info << "Text speed is set to fast." << std::endl;
-			if (reversedBits != 0x02) {
-				js_error << "Text speed is set to an invalid value." << std::endl;
-			}
-			break;
-		case 0x02:
-			js_info << "Text speed is set to medium." << std::endl;
-			if (reversedBits != 0x01) {
-				js_error << "Text speed is set to an invalid value." << std::endl;
-			}
-			break;
-		case 0x03:
-			js_info << "Text speed is set to slow." << std::endl;
-			if (reversedBits != 0x00) {
-				js_error << "Text speed is set to an invalid value." << std::endl;
-			}
-			break;
-		default:
-			js_error << "Text speed is set to an invalid value." << std::endl;
-			return false;
-		}
-		it10.setByte(sym10.getOptionsAddress("wOptions1"), (opt1_byte & ~TEXT_DELAY_MASK) | reversedBits);
-
-		// Ensure the new NO_EXP_OPT bit in wInitialOptions2 is cleared by default
-		js_info << "Clearing NO_EXP_OPT in wInitialOptions2..." << std::endl;
-		it10.resetBit(sym10.getOptionsAddress("wInitialOptions2"), NO_EXP_OPT);
-
-		// Reset Initial Options so the game asks the player to set them again.
-		js_info << "Resetting Initial Options..." << std::endl;
-		it10.setBit(RESET_INIT_OPTS);
-
-		// check if wMagikarpRecordHoldersName is equal to Ralph@ (0x91, 0xa0, 0xab, 0xaf, 0xa7, 0x53)
-		it9.seek(sym9.getPokemonDataAddress("wMagikarpRecordHoldersName"));
-		bool isRalph = true;
-		for (size_t i = 0; i < sizeof(ralphName); i++) {
-			if (it9.getByte() != ralphName[i]) {
-				isRalph = false;
-				break;
-			}
-			it9.next();
-		}
-		if (isRalph) {
-			js_info << "Magikarp Record Holder's name is Ralph. Checking length..." << std::endl;
-			uint16_t magikarpLength = it9.getWordBE(sym9.getPokemonDataAddress("wBestMagikarpLengthMm"));
-			if (magikarpLength == 0x0306) {
-				js_info << "Magikarp Record Holder's length is 0x" << std::hex << magikarpLength << " patching to 0x042B" << std::endl;
-				it10.setWordBE(sym10.getPokemonDataAddress("wBestMagikarpLengthMm"), 0x042B);
-			} else {
-				js_info << "Magikarp Record Holder's length is 0x" << std::hex << magikarpLength << " not patching." << std::endl;
-			}
-		} else {
-			js_info << "Magikarp Record Holder's name is not Ralph. Not patching." << std::endl;
-		}
-
-		remapEventFlags(sd, NUM_EVENTS, flag_array(NUM_EVENTS), mapV9EventFlagToV10);
-
-		convertMailRecords(sd, convertMailmsgV9toV10);
-
-		clearCachedSceneScripts(it10, sym10);
-
-		repairLegacyCenterWarp(it10, sym10);
-
-		// write the new save version number big endian
-		js_info << "Writing new save version number..." << std::endl;
-		uint16_t new_save_version = 0x0A;
-		save10.setWordBE(SAVE_VERSION_ABS_ADDRESS, new_save_version);
-
-		// copy sGameData to sBackupGameData
-		js_info << "Copying sGameData to sBackupGameData..." << std::endl;
-		copyDataBlock(sd, sym10.getSRAMAddress("sGameData"), sym10.getSRAMAddress("sBackupGameData"), sym10.getSRAMAddress("sGameDataEnd") - sym10.getSRAMAddress("sGameData"));
-
-		// write the new checksums to the version 10 save file
-		js_info << "Writing new checksums..." << std::endl;
-		GameDataBlocks(sym10).writeChecksums(save10);
-
-		js_info << "Successfully patched version 9 save file to version 10." << std::endl;
-		return true;
 	}
+	if (isRalph) {
+		js_info << "Magikarp Record Holder's name is Ralph. Checking length..." << std::endl;
+		uint16_t magikarpLength = it9.getWordBE(sym9.getPokemonDataAddress("wBestMagikarpLengthMm"));
+		if (magikarpLength == RALPH_LENGTH_MM_V9) {
+			js_info << "Magikarp Record Holder's length is 0x" << std::hex << magikarpLength << " patching to 0x042B" << std::endl;
+			it10.setWordBE(sym10.getPokemonDataAddress("wBestMagikarpLengthMm"), RALPH_LENGTH_MM_V10);
+		} else {
+			js_info << "Magikarp Record Holder's length is 0x" << std::hex << magikarpLength << " not patching." << std::endl;
+		}
+	} else {
+		js_info << "Magikarp Record Holder's name is not Ralph. Not patching." << std::endl;
+	}
+}
+
+/// Remap event flags and expand the v9 mail encoding.
+void Migration::patchEventsAndMail() {
+	remapEventFlags(sd, NUM_EVENTS, flag_array(NUM_EVENTS), mapV9EventFlagToV10);
+
+	convertMailRecords(sd, convertMailmsgV9toV10);
+}
+
+/// Clear cached scene scripts and repair the upstairs return warp.
+void Migration::prepareContinue() {
+	clearCachedSceneScripts(it10, sym10);
+
+	repairLegacyCenterWarp(it10, sym10);
+}
+
+/// Write the legacy backup, checksums and save version 10.
+void Migration::finish() {
+	finishLegacySave(sd, target, 10);
+}
+
+} // namespace
+
+bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
+	save10 = save9;
+	Migration migration{save9, save10};
+	if (!migration.validate()) return false;
+
+	migration.patchOptions();
+	migration.patchMagikarpRecord();
+	migration.patchEventsAndMail();
+	migration.prepareContinue();
+	migration.finish();
+	js_info << "Successfully patched version 9 save file to version 10." << std::endl;
+	return true;
+}
 
 	/// Map a v9 event ID to v10, returning INVALID_EVENT_FLAG for an unassigned ID.
 	uint16_t mapV9EventFlagToV10(uint16_t v9) {

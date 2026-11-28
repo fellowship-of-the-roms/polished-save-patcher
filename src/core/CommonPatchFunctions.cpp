@@ -68,6 +68,23 @@ void GameDataBlocks::writeChecksums(SaveBinary& save) const {
 	}
 }
 
+bool validateLegacySave(const SaveBinary& source, const SymbolDatabase& symbols) {
+	if (!GameDataBlocks(symbols).verify(source)) return false;
+	if (source.getByte(symbols.getMapDataAddress("wMapGroup")) != MON_CENTER_2F_GROUP ||
+	    source.getByte(symbols.getMapDataAddress("wMapNumber")) != MON_CENTER_2F_MAP) {
+		js_error << "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
+		return false;
+	}
+	return true;
+}
+
+void finishLegacySave(SourceDest& sd, SaveBinary& target, uint16_t version) {
+	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, version);
+	const GameDataBlocks blocks(sd.destSym);
+	copyDataBlock(sd, blocks.primary.begin, blocks.backup.begin, blocks.primary.end - blocks.primary.begin);
+	blocks.writeChecksums(target);
+}
+
 // copy length bytes from source to dest
 void copyDataBlock(SourceDest &sd, uint32_t source, uint32_t dest, int length) {
 	if (length <= 0) {

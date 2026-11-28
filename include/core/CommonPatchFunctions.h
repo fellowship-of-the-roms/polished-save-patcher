@@ -15,6 +15,13 @@ struct SourceDest {
 	const SymbolDatabase &destSym;
 };
 
+/// Check both legacy checksums and require a save taken upstairs in a Pokémon Center.
+bool validateLegacySave(const SaveBinary& source, const SymbolDatabase& symbols);
+
+/// Stamp the new version and sign both target blocks. The v8–v10 backup takes
+/// its bytes from the source save at the target layout's primary address.
+void finishLegacySave(SourceDest& sd, SaveBinary& target, uint16_t version);
+
 /// mailmsg in macros/ram.asm. The text encoding can change independently of these byte widths.
 #pragma pack(push, 1)
 struct MailMessage {

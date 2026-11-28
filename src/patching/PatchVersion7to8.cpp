@@ -13,39 +13,77 @@ struct DexEvidence {
 	std::vector<uint16_t> seen, caught;
 };
 
+/// State for one v7 to v8 conversion, including Pokédex evidence collected across records.
+struct Migration {
+	SaveBinary& source;
+	SaveBinary& target;
+	const SymbolDatabase sym7{version7_sym_data, version7_sym_len};
+	const SymbolDatabase sym8{version8_sym_data, version8_sym_len};
+	SaveBinary::Iterator it7{source, 0};
+	SaveBinary::Iterator it8{target, 0};
+	SourceDest sd{it7, it8, sym7, sym8};
+	DexEvidence evidence{};
+
+	bool validate() const;
+	void migrateBoxes();
+	void migrateRecordsAndOptions();
+	void migratePlayerObjects();
+	void migrateInventory();
+	void migrateScenesAndEvents();
+	void migratePlayerProgress();
+	void migrateMapData();
+	void migratePartyAndDayCare();
+	void migrateHallOfFame();
+	void patchDex();
+	void rebuildDexFlags(const char* name, const std::vector<uint16_t>& recorded);
+	void writeNativeCatchFlags();
+	void finish();
+};
+
+/// Exclude Shamouti Center, whose v7 upstairs block layout cannot be restored in v8.
+bool Migration::validate() const {
+	if (!validateLegacySave(source, sym7)) return false;
+	const auto group = source.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
+	const auto number = source.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
+	if (group == SHAMOUTI_POKECENTER_1F.first && number == SHAMOUTI_POKECENTER_1F.second) {
+		js_error << "Due to a change in map blocks, we cannot support saving in the Shamouti PKMN center!" << std::endl;
+		return false;
+	}
+	return true;
+}
+
 /// Combine the mapped v7 Pokédex with the species/form indexes found in stored Pokémon.
-void rebuildDexFlags(SourceDest& sd, const char* name, const std::vector<uint16_t>& recorded) {
-	const auto source = sd.sourceSym.getPokemonDataAddress(name);
-	const auto dest = sd.destSym.getPokemonDataAddress(name);
+void Migration::rebuildDexFlags(const char* name, const std::vector<uint16_t>& recorded) {
+	const auto oldFlags = sym7.getPokemonDataAddress(name);
+	const auto dest = sym8.getPokemonDataAddress(name);
 	clearDataBlock(sd, dest, flag_array(NUM_UNIQUE_POKEMON_V8));
 	for (uint16_t bit = 0; bit < NUM_POKEMON_V7; ++bit) {
-		if (!isFlagBitSet(sd.sourceSave, source, bit)) continue;
+		if (!isFlagBitSet(it7, oldFlags, bit)) continue;
 		const uint16_t mappedBit = mapV7PkmnToV8(bit + 1) - 1;
-		if (mappedBit != INVALID_SPECIES) setFlagBit(sd.destSave, dest, mappedBit);
+		if (mappedBit != INVALID_SPECIES) setFlagBit(it8, dest, mappedBit);
 	}
-	for (const auto species : recorded) setFlagBit(sd.destSave, dest, static_cast<uint16_t>(species - 1));
+	for (const auto species : recorded) setFlagBit(it8, dest, static_cast<uint16_t>(species - 1));
 }
 
 /// Record native catches in the ROM's two flag bytes, in its species order.
-void writeNativeCatchFlags(SourceDest& sd, const std::vector<uint16_t>& caught) {
+void Migration::writeNativeCatchFlags() {
 	static constexpr uint16_t speciesByBit[] = {
 		HO_OH_V8, LUGIA_V8, RAIKOU_V8, ENTEI_V8, SUICUNE_V8, ARTICUNO_V8, ZAPDOS_V8, MOLTRES_V8,
 		MEW_V8, MEWTWO_V8, CELEBI_V8, SUDOWOODO_V8,
 	};
-	const auto first = sd.destSym.getPlayerDataAddress("wPlayerCaught");
-	const auto second = sd.destSym.getPlayerDataAddress("wPlayerCaught2");
-	sd.destSave.setByte(first, 0);
-	sd.destSave.setByte(second, 0);
+	const auto first = sym8.getPlayerDataAddress("wPlayerCaught");
+	const auto second = sym8.getPlayerDataAddress("wPlayerCaught2");
+	it8.setByte(first, 0);
+	it8.setByte(second, 0);
 	for (unsigned bit = 0; bit < std::size(speciesByBit); ++bit) {
-		if (std::find(caught.begin(), caught.end(), speciesByBit[bit]) != caught.end()) {
-			setFlagBit(sd.destSave, bit < 8 ? first : second, bit % 8);
+		if (std::find(evidence.caught.begin(), evidence.caught.end(), speciesByBit[bit]) != evidence.caught.end()) {
+			setFlagBit(it8, bit < 8 ? first : second, bit % 8);
 		}
 	}
 }
 
 /// Expand the box database and convert every checksummed entry in the two source banks.
-void migrateBoxes(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateBoxes() {
 	migrateBoxData(sd, "sNewBox");
 	migrateBoxData(sd, "sBackupNewBox");
 
@@ -72,11 +110,11 @@ void migrateBoxes(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
 	js_info <<  "Checking sBoxMons1A checksums..." << std::endl;
 	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 		it8.seek(sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-		if (newboxChecksumMatches(save8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8))) {
+		if (newboxChecksumMatches(target, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8))) {
 			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
 			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8), savemon);
 			// write the new checksum
-			writeNewboxChecksum(save8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
+			writeNewboxChecksum(target, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
 		}
 	}
 
@@ -84,18 +122,17 @@ void migrateBoxes(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
 	js_info <<  "Checking sBoxMons2A checksums..." << std::endl;
 	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 		it8.seek(sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-		if (newboxChecksumMatches(save8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8))) {
+		if (newboxChecksumMatches(target, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8))) {
 			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
 			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8), savemon);
 			// write the new checksum
-			writeNewboxChecksum(save8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
+			writeNewboxChecksum(target, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
 		}
 	}
 }
 
 /// Move link records, facility state, mail and options into their v8 slots.
-void migrateRecordsAndOptions(SourceDest& sd) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateRecordsAndOptions() {
 	// copy from [sLinkBattleResults, sLinkBattleStatsEnd)
 	js_info << "Copying from [sLinkBattleResults, sLinkBattleStatsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sLinkBattleResults"), sym8.getSRAMAddress("sLinkBattleResults"), sym7.getSRAMAddress("sLinkBattleStatsEnd") - sym7.getSRAMAddress("sLinkBattleResults"));
@@ -143,8 +180,7 @@ void migrateRecordsAndOptions(SourceDest& sd) {
 }
 
 /// Expand each object with its palette index and move the surrounding player state.
-void migratePlayerObjects(SourceDest& sd, const SaveBinary& save7) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migratePlayerObjects() {
 	// copy from [wPlayerData, wObjectStructs)
 	js_info <<  "Copying from [wPlayerData, wObjectStructs)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wPlayerData"), sym8.getPlayerDataAddress("wPlayerData"), sym7.getPlayerDataAddress("wObjectStructs") - sym7.getPlayerDataAddress("wPlayerData"));
@@ -178,7 +214,7 @@ void migratePlayerObjects(SourceDest& sd, const SaveBinary& save7) {
 		}
 		it8.copy(it7, OBJECT_LENGTH_V7);
 		// copy the lower nybble of OBJECT_PALETTE_V7 to OBJECT_PAL_INDEX_V8
-		uint8_t palette = save7.getByte(sym7.getPlayerDataAddress("wObjectStructs") + i * OBJECT_LENGTH_V7 + OBJECT_PALETTE_V7) & 0x0F;
+		uint8_t palette = source.getByte(sym7.getPlayerDataAddress("wObjectStructs") + i * OBJECT_LENGTH_V7 + OBJECT_PALETTE_V7) & 0x0F;
 		js_info <<  objectStruct << " Palette: " << std::hex << static_cast<int>(palette) << std::endl;
 		it8.setByte(palette);
 	}
@@ -217,8 +253,7 @@ void migratePlayerObjects(SourceDest& sd, const SaveBinary& save7) {
 }
 
 /// Convert the key-item bitset and remap bag and PC item IDs.
-void migrateInventory(SourceDest& sd) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateInventory() {
 	// copy from [wTMsHMs, wTMsHMsEnd)
 	js_info <<  "Copying from [wTMsHMs, wTMsHMsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wTMsHMs"), sym8.getPlayerDataAddress("wTMsHMs"), sym7.getPlayerDataAddress("wTMsHMsEnd") - sym7.getPlayerDataAddress("wTMsHMs"));
@@ -267,8 +302,7 @@ void migrateInventory(SourceDest& sd) {
 }
 
 /// Move persistent scenes, translate event IDs and initialize the Navel Rock event.
-void migrateScenesAndEvents(SourceDest& sd) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateScenesAndEvents() {
 	// copy from [wPokegearFlags, wAlways0SceneID)
 	js_info <<  "Copy from [wPok*gearFlags, wAlways0SceneID)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wPokegearFlags"), sym8.getPlayerDataAddress("wPokegearFlags"), sym7.getPlayerDataAddress("wAlways0SceneID") - sym7.getPlayerDataAddress("wPokegearFlags"));
@@ -297,8 +331,7 @@ void migrateScenesAndEvents(SourceDest& sd) {
 }
 
 /// Move the remaining player data and convert phone contacts to a bitset.
-void migratePlayerProgress(SourceDest& sd) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migratePlayerProgress() {
 	// copy v7 wCurBox to v8 wCurBox
 	js_info <<  "Copy wCurBox" << std::endl;
 	copyDataByte(sd, sym7.getPlayerDataAddress("wCurBox"), sym8.getPlayerDataAddress("wCurBox"));
@@ -381,8 +414,7 @@ void migratePlayerProgress(SourceDest& sd) {
 }
 
 /// Translate Fly flags and persistent map references into the new map layout.
-void migrateMapData(SourceDest& sd) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateMapData() {
 	// clear wVisitedSpawns in v8 before patching
 	js_info <<  "Clear wVisitedSpawns..." << std::endl;
 	clearDataBlock(sd, sym8.getMapDataAddress("wVisitedSpawns"), flag_array(NUM_SPAWNS_V8));
@@ -423,8 +455,7 @@ void migrateMapData(SourceDest& sd) {
 }
 
 /// Convert the party, Day Care and contest records and move the surrounding Pokémon data.
-void migratePartyAndDayCare(SourceDest& sd, DexEvidence& evidence) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migratePartyAndDayCare() {
 	// Copy wPartyCount
 	js_info <<  "Copy wPartyCount..." << std::endl;
 	copyDataByte(sd, sym7.getPokemonDataAddress("wPartyCount"), sym8.getPokemonDataAddress("wPartyCount"));
@@ -556,8 +587,7 @@ void migratePartyAndDayCare(SourceDest& sd, DexEvidence& evidence) {
 }
 
 /// Preserve the historical backup snapshot and collect Pokédex evidence from Hall of Fame teams.
-void migrateHallOfFame(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
-	auto& [it7, it8, sym7, sym8] = sd;
+void Migration::migrateHallOfFame() {
 	// copy sCheckValue2
 	js_info <<  "Copy sCheckValue2..." << std::endl;
 	copyDataByte(sd, sym7.getSRAMAddress("sCheckValue2"), sym8.getSRAMAddress("sCheckValue2"));
@@ -565,7 +595,7 @@ void migrateHallOfFame(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence)
 	// copy it8 Save to it8 Backup Save
 	js_info <<  "Copy Main Save to Backup Save..." << std::endl;
 	for (int i = 0; i < sym8.getSRAMAddress("sCheckValue2") + 1 - sym8.getSRAMAddress("sOptions"); i++) {
-		save8.setByte(sym8.getSRAMAddress("sBackupOptions") + i, save8.getByte(sym8.getSRAMAddress("sOptions") + i));
+		target.setByte(sym8.getSRAMAddress("sBackupOptions") + i, target.getByte(sym8.getSRAMAddress("sOptions") + i));
 	}
 
 	// copy from sHallOfFame to sHallOfFameEnd
@@ -583,72 +613,38 @@ void migrateHallOfFame(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence)
 	}
 }
 
+/// Rebuild seen, caught and native-catch flags after every source of form evidence has been read.
+void Migration::patchDex() {
+	rebuildDexFlags("wPokedexCaught", evidence.caught);
+	rebuildDexFlags("wPokedexSeen", evidence.seen);
+	writeNativeCatchFlags();
+}
+
+/// Discard cached scene scripts and sign the v8 save.
+void Migration::finish() {
+	clearCachedSceneScripts(it8, sym8);
+	finishLegacySave(sd, target, 8);
+}
+
 } // namespace
 
 bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
-	// copy the old save file to the new save file
 	save8 = save7;
+	Migration migration{save7, save8};
+	if (!migration.validate()) return false;
 
-	// create the iterators
-	SaveBinary::Iterator it7(save7, 0);
-	SaveBinary::Iterator it8(save8, 0);
-
-	// Load the version 7 and version 8 sym files
-	SymbolDatabase sym7(version7_sym_data, version7_sym_len);
-	SymbolDatabase sym8(version8_sym_data, version8_sym_len);
-
-	SourceDest sd = {it7, it8, sym7, sym8};
-
-	if (!GameDataBlocks(sym7).verify(save7)) return false;
-
-	// check if the player in the PKMN Center 2nd Floor
-	uint8_t map_group = it7.getByte(sym7.getMapDataAddress("wMapGroup"));
-	it7.next();
-	uint8_t map_num = it7.getByte();
-	if (map_group != MON_CENTER_2F_GROUP || map_num != MON_CENTER_2F_MAP) {
-		js_error <<  "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
-		return false;
-	}
-
-	// Due to a change in map blocks for the SHAMOUTI_POKECENTER, we don't support saving here.
-	uint8_t prev_map_group = it7.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
-	uint8_t prev_map_num = it7.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
-	if (prev_map_group == SHAMOUTI_POKECENTER_1F.first && prev_map_num == SHAMOUTI_POKECENTER_1F.second) {
-		js_error << "Due to a change in map blocks, we cannot support saving in the Shamouti PKMN center!" << std::endl;
-		return false;
-	}
-
-	DexEvidence evidence;
-	migrateBoxes(sd, save8, evidence);
-	migrateRecordsAndOptions(sd);
-	migratePlayerObjects(sd, save7);
-	migrateInventory(sd);
-	migrateScenesAndEvents(sd);
-	migratePlayerProgress(sd);
-	migrateMapData(sd);
-	migratePartyAndDayCare(sd, evidence);
-	migrateHallOfFame(sd, save8, evidence);
-	rebuildDexFlags(sd, "wPokedexCaught", evidence.caught);
-	rebuildDexFlags(sd, "wPokedexSeen", evidence.seen);
-	writeNativeCatchFlags(sd, evidence.caught);
-
-	clearCachedSceneScripts(it8, sym8);
-
-	// write the new save version number big endian
-	js_info <<  "Write new save version number..." << std::endl;
-	uint16_t new_save_version = 0x08;
-	save8.setWordBE(SAVE_VERSION_ABS_ADDRESS, new_save_version);
-
-	// Copy sGameData to sBackupGameData
-	js_info << "Copy sGameData to sBackupGameData..." << std::endl;
-	copyDataBlock(sd, sym8.getSRAMAddress("sGameData"), sym8.getSRAMAddress("sBackupGameData"), sym8.getSRAMAddress("sGameDataEnd") - sym8.getSRAMAddress("sGameData"));
-
-	// write new checksums to the version 8 save file
-	js_info <<  "Write new checksums..." << std::endl;
-	GameDataBlocks(sym8).writeChecksums(save8);
-
-	// write the modified save file to the output file and print success message
-	js_info <<  "Sucessfully patched to 3.0.0 save version 8!" << std::endl;
+	migration.migrateBoxes();
+	migration.migrateRecordsAndOptions();
+	migration.migratePlayerObjects();
+	migration.migrateInventory();
+	migration.migrateScenesAndEvents();
+	migration.migratePlayerProgress();
+	migration.migrateMapData();
+	migration.migratePartyAndDayCare();
+	migration.migrateHallOfFame();
+	migration.patchDex();
+	migration.finish();
+	js_info << "Successfully patched to 3.0.0 save version 8!" << std::endl;
 	return true;
 }
 
