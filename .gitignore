@@ -25,6 +25,7 @@ build/
 emscripten_cache/
 
 # Temporary files
+__pycache__/
 *.tmp
 *.log
 *.swp

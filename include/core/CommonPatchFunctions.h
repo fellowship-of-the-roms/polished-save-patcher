@@ -1,12 +1,13 @@
 #ifndef COMMON_PATCH_FUNCTIONS_H
 #define COMMON_PATCH_FUNCTIONS_H
 #include <cstring>
+#include <type_traits>
 #include "SaveBinary.h"
 #include "SymbolDatabase.h"
 #include "PatcherConstants.h"
 #include "Logging.h"
 
-// struct containing source and destination save data and symbol databases
+/// Cursors and symbol layouts for a migration between different save versions.
 struct SourceDest {
 	SaveBinary::Iterator &sourceSave;
 	SaveBinary::Iterator &destSave;
@@ -14,47 +15,103 @@ struct SourceDest {
 	const SymbolDatabase &destSym;
 };
 
-// calculateSaveChecksum function
-uint16_t calculateSaveChecksum(SaveBinary save, uint32_t start, uint32_t end);
+/// Check both game-data checksums and require a save taken upstairs in a Pokémon Center.
+bool validateUpstairsSave(const SaveBinary& source, const SymbolDatabase& symbols);
 
-// copy length bytes from source to dest
+/// Check the saved map against the shared upstairs Pokémon Center location.
+bool checkPokemonCenterUpstairs(const SaveBinary& source, const SymbolDatabase& symbols);
+
+/// Stamp the new version and sign both target blocks. The v8–v10 backup takes
+/// its bytes from the source save at the target layout's primary address.
+void finishWithSourceBackup(SourceDest& sd, SaveBinary& target, uint16_t version);
+
+/// mailmsg in macros/ram.asm. The text encoding can change independently of these byte widths.
+#pragma pack(push, 1)
+struct MailMessage {
+	uint8_t message[32], message_end, author[8];
+	uint16_t nationality, author_id;
+	uint8_t species, type;
+};
+#pragma pack(pop)
+static_assert(sizeof(MailMessage) == 47);
+
+/// Convert the party and mailbox records in the main and backup mail areas.
+void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage&));
+
+/// Pre-v11 Continue restores saved scene pointers. Clear them and their counts before resuming.
+void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& symbols);
+
+/// A checksummed SRAM span. The end address is exclusive.
+struct SaveChecksumBlock {
+	uint32_t begin, end, checksum;
+};
+
+/// Resolve both independently checksummed game-data copies for one ROM revision.
+struct GameDataBlocks {
+	explicit GameDataBlocks(const SymbolDatabase& symbols);
+	SaveChecksumBlock primary, backup;
+
+	/// Verify each stored sum against its own data and report a mismatched copy.
+	bool verify(const SaveBinary& save) const;
+	/// Recalculate both sums from the current bytes of their respective copies.
+	void writeChecksums(SaveBinary& save) const;
+};
+
+/// Sum the bytes in [start, end) modulo 65536.
+uint16_t calculateSaveChecksum(const SaveBinary& save, uint32_t start, uint32_t end);
+
+/// Copy length bytes from source to dest.
 void copyDataBlock(SourceDest &sd, uint32_t source, uint32_t dest, int length);
 
-// copy a single byte from source to dest
+/// Copy a single byte from source to dest.
 void copyDataByte(SourceDest &sd, uint32_t source, uint32_t dest);
 
-// clear (0x00) length bytes starting at dest
+/// Clear (0x00) length bytes starting at dest.
 void clearDataBlock(SourceDest &sd, uint32_t dest, int length);
+void clearDataBlock(SaveBinary::Iterator &it, uint32_t dest, int length);
 
-// fill length bytes starting at dest with value
+/// Fill length bytes starting at dest with value.
 void fillDataBlock(SourceDest &sd, uint32_t dest, int length, uint8_t value);
 
-// assert that the iterator is at the specified address
+/// Assert that the iterator is at the specified address.
 bool assertAddress(const SaveBinary::Iterator &it, uint32_t address);
 
-// calculate the number of bytes needed to store index_size bits
+/// Calculate the number of bytes needed to store index_size bits.
 int flag_array(uint32_t index_size);
 
-// set the specified bit based on bit index in the flag array from the base address
+/// Set the specified bit based on bit index in the flag array from the base address.
 void setFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
-// clear the specified bit based on bit index in the flag array from the base address
+/// Clear the specified bit based on bit index in the flag array from the base address.
 void clearFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
-// check if the specified bit based on bit index in the flag array from the base address is set
+/// Set or clear the indexed flag while preserving neighboring bits.
+void writeFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex, bool value);
+
+/// Check if the specified bit based on bit index in the flag array from the base address is set.
 bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
-// Calculate the newbox checksum for the given mon
+/// Clear the destination event array and translate each set source bit with the release map.
+/// A destination ID of 0xffff drops the old flag and produces a warning.
+void remapEventFlags(SourceDest& sd, unsigned sourceBitCount, int destBytes,
+                     uint16_t (*mapId)(uint16_t));
+
+/// Compute the weighted checksum of the 49-byte box record, masking the name high bits.
 uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 
-// Extract the stored newbox checksum for the given mon
+/// Read the sixteen checksum bits embedded in the encoded names.
 uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 
-// Write the newbox checksum for the given mon
+/// Compare the 16 checksum bits stored in the record.
+bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress);
+
+/// Store the sixteen checksum bits in the high bits of the first sixteen name bytes.
 void writeNewboxChecksum(SaveBinary& save, uint32_t startAddress);
 
+/// Read a packed record at address and leave the cursor just past its last byte.
 template <typename T>
 T loadStruct(SaveBinary::Iterator& it, uint32_t address) {
+	static_assert(std::is_trivially_copyable_v<T>);
 	T data;
 	it.seek(address);
 
@@ -62,7 +119,7 @@ T loadStruct(SaveBinary::Iterator& it, uint32_t address) {
 	uint8_t* structPtr = reinterpret_cast<uint8_t*>(&data);
 
 	// Copy data byte-by-byte into the struct
-	for (int i = 0; i < sizeof(T); i++) {
+	for (size_t i = 0; i < sizeof(T); i++) {
 		structPtr[i] = it.getByte();
 		it.next();
 	}
@@ -70,8 +127,10 @@ T loadStruct(SaveBinary::Iterator& it, uint32_t address) {
 	return data;
 }
 
+/// Write the exact object representation of a packed record and advance past it.
 template <typename T>
 void writeStruct(SaveBinary::Iterator& it, uint32_t address, const T& data) {
+	static_assert(std::is_trivially_copyable_v<T>);
 	it.seek(address);
 
 	// Access the raw memory of the struct
