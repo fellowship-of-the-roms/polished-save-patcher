@@ -203,17 +203,14 @@ void Migration::patchPokemon() {
 	for (const auto name : {"wBreedMon1", "wBreedMon2", "wLevelUpMon", "wContestMon"}) {
 		patchBreedMon(pokemon(name));
 	}
-	for (const auto name : {"wRoamMon1", "wRoamMon2", "wRoamMon3"}) {
-		const auto address = pokemon(name);
-		auto mon = loadStruct<Roamer>(output, address);
+	patchRoamers(target, symbols, [](Roamer& mon) {
 		if (mon.species >= RAIKOU && mon.species <= SUICUNE) {
-			// Version 10 left the entire form byte uninitialized on legendary roamers.
+			// Version 10 left the entire form byte uninitialized on these roamers.
 			mon.personality.form.bits = PLAIN_FORM;
-		} else {
-			patchArbok(mon.species, mon.personality.form);
+			return true;
 		}
-		writeStruct(output, address, mon);
-	}
+		return patchArbok(mon.species, mon.personality.form);
+	});
 	for (auto address = player("wHiddenGrottoContents"); address < player("wLastMapYCoord"); address += sizeof(GrottoContents)) {
 		auto grotto = loadStruct<GrottoContents>(output, address);
 		if (grotto.type == GROTTO_POKEMON && patchArbok(grotto.species, grotto.form)) {

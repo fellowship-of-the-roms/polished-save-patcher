@@ -50,5 +50,6 @@ constexpr uint32_t MIN_SAVE_SIZE = SRAM_BANK_SIZE * NUM_SRAM_BANKS;
 constexpr int MON_CENTER_2F_GROUP = 20;
 constexpr int MON_CENTER_2F_MAP = 1;
 constexpr int NUM_MOVES = 4;
+constexpr unsigned REGISTERED_ITEM_SLOTS = 4;
 
 #endif

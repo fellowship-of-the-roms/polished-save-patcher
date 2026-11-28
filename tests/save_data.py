@@ -37,3 +37,20 @@ def sign_box(mon):
         bit = (checksum >> shift) & 1 if shift >= 0 else 0
         mon[index] = (mon[index] & NAME_DATA_MASK) | (bit << 7)
     return mon
+
+
+def pokemon_save_address(layout, name):
+    """Locate an SRAM label or a saved Pokémon-data field in this ROM layout."""
+    bank, offset = layout[name]
+    if name.startswith("w"):
+        return pokemon_save_address(layout, "sPokemonData") + offset - layout["wPokemonData"][1]
+    return bank * 0x2000 + offset - 0xa000
+
+
+def sign_game_data(data, layout):
+    """Recompute both game-data checksums after modifying a fixture."""
+    for first, end, checksum in (("sGameData", "sGameDataEnd", "sChecksum"),
+                                 ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum")):
+        total = sum(data[pokemon_save_address(layout, first):pokemon_save_address(layout, end)]) & 0xffff
+        offset = pokemon_save_address(layout, checksum)
+        data[offset:offset + 2] = total.to_bytes(2, "little")

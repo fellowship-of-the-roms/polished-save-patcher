@@ -68,8 +68,11 @@ void GameDataBlocks::writeChecksums(SaveBinary& save) const {
 	}
 }
 
-bool validateLegacySave(const SaveBinary& source, const SymbolDatabase& symbols) {
-	if (!GameDataBlocks(symbols).verify(source)) return false;
+bool validateUpstairsSave(const SaveBinary& source, const SymbolDatabase& symbols) {
+	return GameDataBlocks(symbols).verify(source) && checkPokemonCenterUpstairs(source, symbols);
+}
+
+bool checkPokemonCenterUpstairs(const SaveBinary& source, const SymbolDatabase& symbols) {
 	if (source.getByte(symbols.getMapDataAddress("wMapGroup")) != MON_CENTER_2F_GROUP ||
 	    source.getByte(symbols.getMapDataAddress("wMapNumber")) != MON_CENTER_2F_MAP) {
 		js_error << "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
@@ -78,7 +81,7 @@ bool validateLegacySave(const SaveBinary& source, const SymbolDatabase& symbols)
 	return true;
 }
 
-void finishLegacySave(SourceDest& sd, SaveBinary& target, uint16_t version) {
+void finishWithSourceBackup(SourceDest& sd, SaveBinary& target, uint16_t version) {
 	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, version);
 	const GameDataBlocks blocks(sd.destSym);
 	copyDataBlock(sd, blocks.primary.begin, blocks.backup.begin, blocks.primary.end - blocks.primary.begin);

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from save_data import BOX_MON_SIZE, DEFAULT_PATCHER, ROOT, sign_box, symbols
+from save_data import BOX_MON_SIZE, DEFAULT_PATCHER, ROOT, pokemon_save_address, sign_box, sign_game_data, symbols
 
 
 PARTY_MON_SIZE = 48
@@ -22,16 +22,10 @@ class PikachuMigrationTests(unittest.TestCase):
         old = symbols(ROOT / "resources/version7/version7.sym")
         new = symbols(ROOT / "resources/version8/version8.sym")
 
-        def address(layout, name):
-            bank, offset = layout[name]
-            if name.startswith("w"):
-                return address(layout, "sPokemonData") + offset - layout["wPokemonData"][1]
-            return bank * 0x2000 + offset - 0xa000
-
         def migrate(moves, boxed):
             source = bytearray(next((ROOT / "tests/verified-saves/MrKat-Save/v7").glob("*.sav")).read_bytes())
-            party = address(old, "wPartyMon1")
-            box = address(old, "sBoxMons1")
+            party = pokemon_save_address(old, "wPartyMon1")
+            box = pokemon_save_address(old, "sBoxMons1")
             source[party] = 0
             source[box:box + BOX_MON_SIZE] = bytes(BOX_MON_SIZE)
             if moves is not None:
@@ -41,11 +35,7 @@ class PikachuMigrationTests(unittest.TestCase):
                 record[FORM_OFFSET] = EGG_AND_GENDER_FLAGS | PLAIN_FORM
                 start = box if boxed else party
                 source[start:start + len(record)] = sign_box(record) if boxed else record
-            for first, end, checksum in (("sGameData", "sGameDataEnd", "sChecksum"),
-                                         ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum")):
-                total = sum(source[address(old, first):address(old, end)]) & 0xffff
-                offset = address(old, checksum)
-                source[offset:offset + 2] = total.to_bytes(2, "little")
+            sign_game_data(source, old)
             with tempfile.TemporaryDirectory() as directory:
                 before, after = Path(directory) / "in.sav", Path(directory) / "out.sav"
                 before.write_bytes(source)
@@ -59,11 +49,11 @@ class PikachuMigrationTests(unittest.TestCase):
                                         ((1, FLY, SURF, 4), FLY_FORM, FLY_PIKACHU_DEX_ID)):
                 with self.subTest(boxed=boxed, moves=moves):
                     result = migrate(moves, boxed)
-                    mon = address(new, "sBoxMons1A" if boxed else "wPartyMon1")
+                    mon = pokemon_save_address(new, "sBoxMons1A" if boxed else "wPartyMon1")
                     self.assertEqual(result[mon + FORM_OFFSET], EGG_AND_GENDER_FLAGS | form)
                     for name in ("wPokedexSeen", "wPokedexCaught"):
-                        start = address(new, name)
-                        end = address(new, name.replace("wPokedex", "wEndPokedex"))
+                        start = pokemon_save_address(new, name)
+                        end = pokemon_save_address(new, name.replace("wPokedex", "wEndPokedex"))
                         expected = bytearray(control[start:end])
                         if dex_id is not None:
                             bit = dex_id - 1

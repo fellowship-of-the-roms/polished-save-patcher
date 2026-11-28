@@ -2,6 +2,7 @@
 
 #include "PatcherConstants.h"
 #include <cstddef>
+#include <functional>
 #include <tuple>
 
 // On-disk records from polishedcrystal's macros/ram.asm. Multi-byte fields
@@ -116,9 +117,12 @@ static_assert(offsetof(BoxMon, nickname) == 32);
 /// Visit every checksummed record in all six box regions. When edit returns true,
 /// write the record and rebuild its embedded checksum. Each migration decides
 /// which species, form and padding values it accepts.
-void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(BoxMon&));
+void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, const std::function<bool(BoxMon&)>& edit);
 
-/// Apply a legacy one-off form repair to the six party slots, both Day Care
+/// Visit the three saved roamers. Write back records changed by the version-specific repair.
+void patchRoamers(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(Roamer&));
+
+/// Apply a same-version form repair to the six party slots, both Day Care
 /// parents and the contest backup. Empty slots are skipped.
 void repairPartyAndDayCare(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(uint8_t, FormFlags&));
 

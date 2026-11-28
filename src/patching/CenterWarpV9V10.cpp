@@ -1,4 +1,4 @@
-#include "patching/LegacyCenterWarp.h"
+#include "patching/CenterWarpV9V10.h"
 #include "core/CommonPatchFunctions.h"
 
 namespace {
@@ -44,7 +44,7 @@ constexpr MapId validCenters[] = {
 };
 } // namespace
 
-bool repairLegacyCenterWarp(SaveBinary::Iterator& save, const SymbolDatabase& symbols) {
+bool repairCenterWarpV9V10(SaveBinary::Iterator& save, const SymbolDatabase& symbols) {
 	const auto group = symbols.getMapDataAddress("wBackupMapGroup");
 	const auto number = symbols.getMapDataAddress("wBackupMapNumber");
 	const MapId previous{save.getByte(group), save.getByte(number)};

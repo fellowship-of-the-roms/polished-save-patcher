@@ -1,5 +1,5 @@
 #include "patching/FixVersion9PGOBattleEvent.h"
-#include "patching/LegacyCenterWarp.h"
+#include "patching/CenterWarpV9V10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion8to9.h"
 #include "core/CommonPatchFunctions.h"
@@ -23,11 +23,12 @@ struct Migration {
 	SaveBinary::Iterator it9{target, 0};
 	SourceDest sd{it8, it9, sym8, sym9};
 
-	bool validate() const { return validateLegacySave(source, sym8); }
+	bool validate() const { return validateUpstairsSave(source, sym8); }
 	void clearClockPadding();
 	void patchKeyItems();
 	void patchPlayerData();
 	void patchMapAndPokemon();
+	void patchRegisteredItems();
 	void clearRetiredPlayerData();
 	void prepareContinue();
 	void finish();
@@ -171,6 +172,17 @@ void Migration::patchMapAndPokemon() {
 	copyDataBlock(sd, sym8.getPokemonDataAddress("wBestMagikarpLengthMm"), sym9.getPokemonDataAddress("wBestMagikarpLengthMm"), sym8.getPokemonDataAddress("wPokemonDataEnd") - sym8.getPokemonDataAddress("wBestMagikarpLengthMm"));
 }
 
+/// Preserve the four Select-menu shortcuts using the same key-item IDs as the v9 pocket.
+void Migration::patchRegisteredItems() {
+	const auto oldSlots = sym8.getPokemonDataAddress("wRegisteredItems");
+	const auto newSlots = sym9.getPokemonDataAddress("wRegisteredItems");
+	for (unsigned slot = 0; slot < REGISTERED_ITEM_SLOTS; ++slot) {
+		const auto item = source.getByte(oldSlots + slot);
+		const auto mapped = mapV8KeyItemToV9(item);
+		target.setByte(newSlots + slot, mapped == 0xff ? 0 : mapped);
+	}
+}
+
 /// Clear the old Nuzlocke landmark flags after the overlapping source fields have been copied.
 void Migration::clearRetiredPlayerData() {
 	const auto oldFlags = sym8.getPlayerDataAddress("wHiddenGrottoContents") - RETIRED_LANDMARK_FLAG_BYTES;
@@ -183,12 +195,12 @@ void Migration::prepareContinue() {
 
 	clearCachedSceneScripts(it9, sym9);
 
-	repairLegacyCenterWarp(it9, sym9);
+	repairCenterWarpV9V10(it9, sym9);
 }
 
-/// Write the legacy backup, checksums and save version 9.
+/// Store the source snapshot in the backup and sign the v9 save.
 void Migration::finish() {
-	finishLegacySave(sd, target, 9);
+	finishWithSourceBackup(sd, target, 9);
 }
 
 } // namespace
@@ -202,6 +214,7 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	migration.patchKeyItems();
 	migration.patchPlayerData();
 	migration.patchMapAndPokemon();
+	migration.patchRegisteredItems();
 	migration.clearRetiredPlayerData();
 	migration.prepareContinue();
 	migration.finish();

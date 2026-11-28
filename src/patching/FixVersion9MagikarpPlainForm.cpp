@@ -1,7 +1,7 @@
 #include "patching/FixVersion9MagikarpPlainForm.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/PokemonRecords.h"
-#include "core/SymbolDatabaseContents.h"
+#include "patching/SaveRepair.h"
 
 namespace fixVersion9MagikarpPlainFormNamespace {
 using namespace pokemon_record;
@@ -19,22 +19,12 @@ bool repairForm(uint8_t species, FormFlags& form) {
 } // namespace
 
 bool fixVersion9MagikarpPlainForm(SaveBinary& oldsave, SaveBinary& patchedsave) {
-	patchedsave = oldsave;
+	auto repair = SaveRepair::forVersion9(oldsave, patchedsave);
+	if (!repair.validate()) return false;
 
-	SymbolDatabase sym9(version9_sym_data, version9_sym_len);
-
-	uint16_t saveVersion = oldsave.getWordBE(SAVE_VERSION_ABS_ADDRESS);
-	if (saveVersion != 0x09) {
-		js_error << "Unsupported save version: " << std::hex << saveVersion << std::endl;
-		return false;
-	}
-
-	const GameDataBlocks gameData(sym9);
-	if (!gameData.verify(patchedsave)) return false;
-
-	patchBoxRecords(patchedsave, sym9, [](BoxMon& mon) { return repairForm(mon.species, mon.personality.form); });
-	repairPartyAndDayCare(patchedsave, sym9, repairForm);
-	gameData.writeChecksums(patchedsave);
+	patchBoxRecords(repair.target, repair.symbols, [](BoxMon& mon) { return repairForm(mon.species, mon.personality.form); });
+	repairPartyAndDayCare(repair.target, repair.symbols, repairForm);
+	repair.finish();
 	return true;
 }
 

@@ -3,7 +3,7 @@
 
 namespace pokemon_record {
 
-void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(BoxMon&)) {
+void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, const std::function<bool(BoxMon&)>& edit) {
 	struct Region { const char* begin; const char* end; };
 	static constexpr Region regions[] = {
 		{"sBoxMons1AMons", "sBoxMons1AEnd"}, {"sBoxMons1BMons", "sBoxMons1BEnd"}, {"sBoxMons1CMons", "sBoxMons1CEnd"},
@@ -20,6 +20,15 @@ void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, bool (*edi
 				writeNewboxChecksum(save, address);
 			}
 		}
+	}
+}
+
+void patchRoamers(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(Roamer&)) {
+	SaveBinary::Iterator cursor(save, 0);
+	for (const auto name : {"wRoamMon1", "wRoamMon2", "wRoamMon3"}) {
+		const auto address = symbols.getPokemonDataAddress(name);
+		auto mon = loadStruct<Roamer>(cursor, address);
+		if (edit(mon)) writeStruct(cursor, address, mon);
 	}
 }
 

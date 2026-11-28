@@ -1,4 +1,4 @@
-#include "patching/LegacyCenterWarp.h"
+#include "patching/CenterWarpV9V10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion9to10.h"
 #include "core/CommonPatchFunctions.h"
@@ -21,7 +21,7 @@ struct Migration {
 	SaveBinary::Iterator it10{target, 0};
 	SourceDest sd{it9, it10, sym9, sym10};
 
-	bool validate() const { return validateLegacySave(source, sym9); }
+	bool validate() const { return validateUpstairsSave(source, sym9); }
 	void patchOptions();
 	void patchMagikarpRecord();
 	void patchEventsAndMail();
@@ -82,12 +82,12 @@ void Migration::patchEventsAndMail() {
 void Migration::prepareContinue() {
 	clearCachedSceneScripts(it10, sym10);
 
-	repairLegacyCenterWarp(it10, sym10);
+	repairCenterWarpV9V10(it10, sym10);
 }
 
-/// Write the legacy backup, checksums and save version 10.
+/// Store the source snapshot in the backup and sign the v10 save.
 void Migration::finish() {
-	finishLegacySave(sd, target, 10);
+	finishWithSourceBackup(sd, target, 10);
 }
 
 } // namespace

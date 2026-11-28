@@ -42,7 +42,7 @@ struct Migration {
 
 /// Exclude Shamouti Center, whose v7 upstairs block layout cannot be restored in v8.
 bool Migration::validate() const {
-	if (!validateLegacySave(source, sym7)) return false;
+	if (!validateUpstairsSave(source, sym7)) return false;
 	const auto group = source.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
 	const auto number = source.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
 	if (group == SHAMOUTI_POKECENTER_1F.first && number == SHAMOUTI_POKECENTER_1F.second) {
@@ -105,30 +105,11 @@ void Migration::migrateBoxes() {
 	js_info << "Clearing " << "sBoxMons2C" << "..." << std::endl;
 	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons2C"), MONDB_ENTRIES_C_V8 * sizeof(savemon_struct_v8));
 
-	savemon_struct_v8 savemon;
-	// Patching sBoxMons1A if checksums match
-	js_info <<  "Checking sBoxMons1A checksums..." << std::endl;
-	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
-		it8.seek(sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-		if (newboxChecksumMatches(target, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8))) {
-			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
-			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8), savemon);
-			// write the new checksum
-			writeNewboxChecksum(target, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-		}
-	}
-
-	// Patching sBoxMons2A if checksums match
-	js_info <<  "Checking sBoxMons2A checksums..." << std::endl;
-	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
-		it8.seek(sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-		if (newboxChecksumMatches(target, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8))) {
-			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
-			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8), savemon);
-			// write the new checksum
-			writeNewboxChecksum(target, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-		}
-	}
+	// Only the two A regions contain v7 records. The new B and C regions are zeroed above.
+	pokemon_record::patchBoxRecords(target, sym8, [this](savemon_struct_v8& mon) {
+		mon = convertSavemonV7toV8(mon, evidence.seen, evidence.caught);
+		return true;
+	});
 }
 
 /// Move link records, facility state, mail and options into their v8 slots.
@@ -555,17 +536,11 @@ void Migration::migratePartyAndDayCare() {
 
 	mapAndWriteMapGroupNumber(sd, sym7.getPokemonDataAddress("wDunsparceMapGroup"), sym8.getPokemonDataAddress("wDunsparceMapGroup"), sym7.getPokemonDataAddress("wDunsparceMapNumber"), sym8.getPokemonDataAddress("wDunsparceMapNumber"), "wDunsp****");
 
-	for (const auto name : {"wRoamMon1", "wRoamMon2", "wRoamMon3"}) {
-		const auto address = sym8.getPokemonDataAddress(name);
-		auto roamer = loadStruct<roam_struct_v8>(it8, address);
-		js_info << "Fix " << name << "..." << std::endl;
-		if (roamer.species != 0) {
-			roamer = convertRoamV7toV8(roamer);
-		} else {
-			roamer.setMap({0xff, 0xff});
-		}
-		writeStruct(it8, address, roamer);
-	}
+	pokemon_record::patchRoamers(target, sym8, [](roam_struct_v8& roamer) {
+		if (roamer.species != 0) roamer = convertRoamV7toV8(roamer);
+		else roamer.setMap({0xff, 0xff});
+		return true;
+	});
 
 	// clear 4 unused bytes after wRoamMon3
 	js_info << "Clear 4 unused bytes after wRoamMon3..." << std::endl;
@@ -573,7 +548,7 @@ void Migration::migratePartyAndDayCare() {
 
 	// fix wRegisteredItems...
 	js_info << "Fix wRegisteredItems..." << std::endl;
-	for (int i = 0; i < 4; i++) {
+	for (unsigned i = 0; i < REGISTERED_ITEM_SLOTS; ++i) {
 		uint8_t item = it8.getByte(sym8.getPokemonDataAddress("wRegisteredItems") + i);
 		if (item == 0x00) { continue; }
 		item = mapV7KeyItemToV8(item - 1);
@@ -623,7 +598,7 @@ void Migration::patchDex() {
 /// Discard cached scene scripts and sign the v8 save.
 void Migration::finish() {
 	clearCachedSceneScripts(it8, sym8);
-	finishLegacySave(sd, target, 8);
+	finishWithSourceBackup(sd, target, 8);
 }
 
 } // namespace
