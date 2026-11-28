@@ -1,4 +1,5 @@
 #include "patching/PatchVersion10to11.h"
+#include "patching/SavedText.h"
 #include "patching/Version11Maps.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabaseContents.h"
@@ -438,6 +439,8 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	migration.patchOptions();
 	migration.prepareContinue();
 	migration.patchBattleTower();
+	saved_text::repairDefaultNames(save11, migration.symbols);
+	saved_text::repairV7Stars(save11, migration.symbols);
 	migration.finish();
 	js_info << "Migrated to v3.3.0. Exit the Pokemon Center upstairs before interacting with anything." << std::endl;
 	return true;

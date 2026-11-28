@@ -39,6 +39,7 @@ SOURCES := $(SRC_DIR)/core/CommonPatchFunctions.cpp \
            $(SRC_DIR)/core/Logging.cpp \
            $(SRC_DIR)/patching/CenterWarpV9V10.cpp \
            $(SRC_DIR)/patching/SaveRepair.cpp \
+           $(SRC_DIR)/patching/SavedText.cpp \
            $(SRC_DIR)/patching/PatchVersion7to8.cpp \
            $(SRC_DIR)/patching/PatchVersion7to8_unorderedmaps.cpp \
            $(SRC_DIR)/patching/PatchVersion8to9.cpp \
@@ -130,7 +131,7 @@ endif
 $(BIN2C): src/bin2c.c | $(BUILD_DIR)
 	$(CC) -o $@ $^
 
-$(GEN_DIR)/%.sym: %.sym
+$(GEN_DIR)/%.sym: %.sym tools/filter_sym.py $(filter $(SRC_DIR)/patching/% $(SRC_DIR)/core/%,$(SOURCES))
 ifeq ($(OS), Windows_NT)
 	if not exist "$(dir $@)" mkdir "$(dir $@)"
 else
@@ -204,6 +205,7 @@ test-fixtures: test-verified-saves
 test: test-verified-saves
 	python3 tests/test_v7_pikachu.py
 	python3 tests/test_v8_registered_items.py
+	python3 tests/test_saved_text.py
 	python3 tests/test_version11.py
 
 test-v11:

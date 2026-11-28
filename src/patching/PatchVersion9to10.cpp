@@ -1,6 +1,7 @@
 #include "patching/CenterWarpV9V10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion9to10.h"
+#include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabase.h"
 #include "core/Logging.h"
@@ -100,6 +101,8 @@ bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
 	migration.patchOptions();
 	migration.patchMagikarpRecord();
 	migration.patchEventsAndMail();
+	saved_text::repairDefaultNames(save10, migration.sym10);
+	saved_text::repairV7Stars(save10, migration.sym10);
 	migration.prepareContinue();
 	migration.finish();
 	js_info << "Successfully patched version 9 save file to version 10." << std::endl;
@@ -290,7 +293,7 @@ bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
 			{0x37, {0xAE, 0xAC, 0xA4}},
 			{0x38, {0xA0, 0xB1, 0xA4}},
 			{0x39, {0x93, 0xA7, 0xA4}},
-			{0x3A, {0xB3, 0xC0, 0xB2}},
+			{0x3A, {0xB3, 0xC5}}, // t + the single-tile 's contraction
 			{0x3B, {0xB4, 0xB3}},
 			{0x3C, {0xAD, 0xB3}},
 			{0x3D, {0xB3, 0xA7, 0xA4}},
