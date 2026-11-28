@@ -49,9 +49,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons1A checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_A_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum
@@ -63,9 +61,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons1B checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_B_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum
@@ -77,9 +73,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons1C checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_C_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum
@@ -91,9 +85,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons2A checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_A_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum
@@ -105,9 +97,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons2B checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_B_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum
@@ -119,9 +109,7 @@ namespace fixVersion9MagikarpPlainFormNamespace {
 		js_info << "Checking sBoxMons2C checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_C_V9; i++) {
 			itnew.seek(sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9))) {
 				savemon = patchSavemonV9(loadStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9)));
 				writeStruct<savemon_struct_v9>(itnew, sym9.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v9), savemon);
 				// write the new checksum

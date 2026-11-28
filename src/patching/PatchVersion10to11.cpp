@@ -35,30 +35,21 @@ constexpr unsigned CINNABAR_LAB_BETA_EVENT = 2261;
 constexpr unsigned BEAT_CHUCK = 745, BOULDERS_IN_CIANWOOD_GYM = 2265;
 constexpr unsigned FIREBREATHER_ASHES_EVENT = 2270;
 
+constexpr uint8_t SAVE_CHECK_VALUE_1 = 97;
+constexpr uint8_t SAVE_CHECK_VALUE_1_OLD = 99;
+constexpr uint8_t SAVE_CHECK_VALUE_2 = 127;
+
 bool hasSaveMarkers(uint8_t first, uint8_t second) {
-	// CheckPrimarySaveFile and CheckBackupSaveFile also accept the legacy 99.
-	return (first == 97 || first == 99) && second == 127;
+	return (first == SAVE_CHECK_VALUE_1 || first == SAVE_CHECK_VALUE_1_OLD) && second == SAVE_CHECK_VALUE_2;
 }
 
-void clear(SaveBinary& save, uint32_t start, uint32_t end) {
-	for (auto address = start; address < end; ++address) save.setByte(address, 0);
-}
-
-bool flag(const SaveBinary& save, uint32_t address, unsigned bit) {
-	return (save.getByte(address + bit / 8) & (1u << (bit % 8))) != 0;
-}
-
-void flag(SaveBinary& save, uint32_t address, unsigned bit, bool value) {
-	const auto byte = address + bit / 8;
-	const auto mask = 1u << (bit % 8);
-	save.setByte(byte, (save.getByte(byte) & ~mask) | (value ? mask : 0));
-}
-
-void insertFlag(const SaveBinary& source, SaveBinary& dest, uint32_t address,
+void insertFlag(SaveBinary::Iterator& source, SaveBinary::Iterator& dest, uint32_t address,
 	unsigned insert, unsigned oldBits, unsigned bytes) {
-	clear(dest, address, address + bytes);
+	clearDataBlock(dest, address, bytes);
 	for (unsigned bit = 0; bit < oldBits; ++bit) {
-		flag(dest, address, bit < insert ? bit : bit + 1, flag(source, address, bit));
+		if (isFlagBitSet(source, address, bit)) {
+			setFlagBit(dest, address, bit < insert ? bit : bit + 1);
+		}
 	}
 }
 
@@ -87,7 +78,7 @@ void patchMap(SaveBinary& save, uint32_t address) {
 void patchBoxRegion(SaveBinary& save, uint32_t start, uint32_t end) {
 	for (auto address = start; address < end; address += SAVEMON_LENGTH) {
 		// Unallocated database slots may contain garbage; do not legitimize a Bad Egg.
-		if (calculateNewboxChecksum(save, address) != extractStoredNewboxChecksum(save, address)
+		if (!newboxChecksumMatches(save, address)
 			|| (save.getByte(address + SAVEMON_LENGTH - 1) & 0x80)) continue;
 		if (patchArbok(save, address, address + FORM_OFFSET)) writeNewboxChecksum(save, address);
 	}
@@ -145,17 +136,18 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	}
 
 	save11 = save10;
+	SaveBinary::Iterator it10(save10, 0), it11(save11, 0);
 	js_info << "Migrating v3.2.3 save data to v3.3.0 (save version 11)..." << std::endl;
 	for (const auto name : {"wPokedexCaught", "wPokedexSeen"}) {
-		insertFlag(save10, save11, pokemon(name), DEX_INSERT_BIT, OLD_DEX_BITS, 50);
+		insertFlag(it10, it11, pokemon(name), DEX_INSERT_BIT, OLD_DEX_BITS, 50);
 	}
-	insertFlag(save10, save11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, OLD_SPAWN_BITS, 5);
+	insertFlag(it10, it11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, OLD_SPAWN_BITS, 5);
 	// The gate officer and Route 23 badge checks record visits before Indigo Plateau.
 	const auto badgeChecks = save10.getByte(player("wRoute23SceneID"));
-	const bool visitedLeagueGate = flag(save10, map("wVisitedSpawns"), 14)
+	const bool visitedLeagueGate = isFlagBitSet(it10, map("wVisitedSpawns"), 14)
 		|| save10.getByte(player("wPokemonLeagueGateSceneID")) == 1
 		|| (badgeChecks >= 1 && badgeChecks <= 8);
-	flag(save11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, visitedLeagueGate);
+	writeFlagBit(it11, map("wVisitedSpawns"), SPAWN_INSERT_BIT, visitedLeagueGate);
 
 	js_info << "Updating Arbok forms in the party, Day Care, boxes, and Hall of Fame..." << std::endl;
 	for (unsigned i = 0; i < PARTY_LENGTH; ++i) {
@@ -228,31 +220,31 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	// Existing named events retain their numeric IDs (including Dick -> Cyd).
 	// Newly allocated events must not inherit unused bits from an old save.
 	const auto events = player("wEventFlags");
-	for (unsigned bit = FIRST_NEW_EVENT; bit <= LAST_NEW_EVENT; ++bit) flag(save11, events, bit, false);
+	for (unsigned bit = FIRST_NEW_EVENT; bit <= LAST_NEW_EVENT; ++bit) clearFlagBit(it11, events, bit);
 	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
-	flag(save11, events, BOULDERS_IN_CIANWOOD_GYM, flag(save10, events, BEAT_CHUCK));
+	writeFlagBit(it11, events, BOULDERS_IN_CIANWOOD_GYM, isFlagBitSet(it10, events, BEAT_CHUCK));
 	// Old tower visibility cannot distinguish a farewell from a missed encounter.
 	const auto caught = save10.getByte(player("wPlayerCaught"));
-	const bool suicune = flag(save10, events, FOUGHT_SUICUNE);
-	const bool eligible = flag(save10, events, GOT_RAINBOW_WING)
-		|| (flag(save10, events, BEAT_ELITE_FOUR) && (caught & 0x1c) == 0x1c);
-	const bool farewell = flag(save10, events, DECO_ABRA_DOLL);
-	const bool encounter = farewell || (caught & 1) || flag(save10, events, FOUGHT_HO_OH);
-	const bool left = encounter || (suicune && flag(save10, events, HOUSE_EUSINE_HIDDEN) && eligible);
-	flag(save11, events, EUSINE_LEFT, left);
-	flag(save11, events, EUSINE_ENCOUNTER, encounter);
-	flag(save11, events, EUSINE_FAREWELL, farewell);
-	flag(save11, events, HOUSE_EUSINE_HIDDEN, !suicune || left);
-	flag(save11, events, TOWER_EUSINE_HIDDEN, !encounter || farewell);
+	const bool suicune = isFlagBitSet(it10, events, FOUGHT_SUICUNE);
+	const bool eligible = isFlagBitSet(it10, events, GOT_RAINBOW_WING)
+		|| (isFlagBitSet(it10, events, BEAT_ELITE_FOUR) && (caught & 0x1c) == 0x1c);
+	const bool farewell = isFlagBitSet(it10, events, DECO_ABRA_DOLL);
+	const bool encounter = farewell || (caught & 1) || isFlagBitSet(it10, events, FOUGHT_HO_OH);
+	const bool left = encounter || (suicune && isFlagBitSet(it10, events, HOUSE_EUSINE_HIDDEN) && eligible);
+	writeFlagBit(it11, events, EUSINE_LEFT, left);
+	writeFlagBit(it11, events, EUSINE_ENCOUNTER, encounter);
+	writeFlagBit(it11, events, EUSINE_FAREWELL, farewell);
+	writeFlagBit(it11, events, HOUSE_EUSINE_HIDDEN, !suicune || left);
+	writeFlagBit(it11, events, TOWER_EUSINE_HIDDEN, !encounter || farewell);
 	js_info << "Eusine: " << (farewell ? "farewell complete" : encounter ? "farewell pending"
 		: left ? "left Celadon" : suicune ? "researching at home" : "searching for Suicune")
 		<< ". Earlier encounters lost to a League reset may be unrecoverable." << std::endl;
-	flag(save11, events, BETA_IN_NAVEL_ROCK_EVENT, true);
-	flag(save11, events, FIREBREATHER_ASHES_EVENT, true);
+	setFlagBit(it11, events, BETA_IN_NAVEL_ROCK_EVENT);
+	setFlagBit(it11, events, FIREBREATHER_ASHES_EVENT);
 	// The new avatar's time-travel double is never visible for an old avatar.
-	flag(save11, events, CINNABAR_LAB_BETA_EVENT, true);
-	for (unsigned bit = FIRST_SWITCH_EVENT; bit <= LAST_SWITCH_EVENT; ++bit) flag(save11, events, bit, false);
-	flag(save11, events, EMERGENCY_DOOR_EVENT, flag(save10, events, EMERGENCY_SWITCH_EVENT));
+	setFlagBit(it11, events, CINNABAR_LAB_BETA_EVENT);
+	for (unsigned bit = FIRST_SWITCH_EVENT; bit <= LAST_SWITCH_EVENT; ++bit) clearFlagBit(it11, events, bit);
+	writeFlagBit(it11, events, EMERGENCY_DOOR_EVENT, isFlagBitSet(it10, events, EMERGENCY_SWITCH_EVENT));
 	// The old switch-position byte is now follower synchronization state.
 	save11.setByte(player("wFollowInSync"), 0);
 	const auto opponent = save10.getByte(player("wDailyTrainerHouseOpponent"));
@@ -269,8 +261,8 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	}
 
 	// Previously unused bytes now hold persistent weather/palette state.
-	clear(save11, player("wPaletteSwapAddress"), player("wTimeOfDayPalFlags"));
-	clear(save11, player("wOvercastRandomDay"), player("wCandyAmounts"));
+	clearDataBlock(it11, player("wPaletteSwapAddress"), player("wTimeOfDayPalFlags") - player("wPaletteSwapAddress"));
+	clearDataBlock(it11, player("wOvercastRandomDay"), player("wCandyAmounts") - player("wOvercastRandomDay"));
 	save11.setByte(player("wOvercastRandomDay"), 0xff); // generate weather on first load
 	for (const auto name : {"sOptions3", "sBackupOptions3"}) {
 		save11.setByte(sram(name), save11.getByte(sram(name)) & ~0x06); // default nickname prompt

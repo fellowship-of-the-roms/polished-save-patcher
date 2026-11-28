@@ -51,9 +51,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons1A checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum
@@ -65,9 +63,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons1B checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_B_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1B") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum
@@ -79,9 +75,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons1C checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_C_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons1C") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum
@@ -93,9 +87,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons2A checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum
@@ -107,9 +99,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons2B checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_B_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2B") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum
@@ -121,9 +111,7 @@ namespace fixVersion8NoFormNamespace {
 		js_info << "Checking sBoxMons2C checksums..." << std::endl;
 		for (int i = 0; i < MONDB_ENTRIES_C_V8; i++) {
 			itnew.seek(sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8));
-			uint16_t calc_checksum = calculateNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8));
-			uint16_t cur_checksum = extractStoredNewboxChecksum(patchedsave, sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8));
-			if (calc_checksum == cur_checksum) {
+			if (newboxChecksumMatches(patchedsave, sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8))) {
 				savemon = patchSavemonV8(loadStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8)));
 				writeStruct<savemon_struct_v8>(itnew, sym8.getSRAMAddress("sBoxMons2C") + i * sizeof(savemon_struct_v8), savemon);
 				// write the new checksum

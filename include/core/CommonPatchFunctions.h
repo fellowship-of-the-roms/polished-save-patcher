@@ -25,6 +25,7 @@ void copyDataByte(SourceDest &sd, uint32_t source, uint32_t dest);
 
 // clear (0x00) length bytes starting at dest
 void clearDataBlock(SourceDest &sd, uint32_t dest, int length);
+void clearDataBlock(SaveBinary::Iterator &it, uint32_t dest, int length);
 
 // fill length bytes starting at dest with value
 void fillDataBlock(SourceDest &sd, uint32_t dest, int length, uint8_t value);
@@ -41,6 +42,8 @@ void setFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 // clear the specified bit based on bit index in the flag array from the base address
 void clearFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
+void writeFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex, bool value);
+
 // check if the specified bit based on bit index in the flag array from the base address is set
 bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
@@ -49,6 +52,9 @@ uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 
 // Extract the stored newbox checksum for the given mon
 uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
+
+// Compare the 16 checksum bits stored in the record.
+bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress);
 
 // Write the newbox checksum for the given mon
 void writeNewboxChecksum(SaveBinary& save, uint32_t startAddress);

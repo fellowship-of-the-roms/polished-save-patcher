@@ -33,14 +33,18 @@ void copyDataByte(SourceDest &sd, uint32_t source, uint32_t dest) {
 
 // clear (0x00) length bytes starting at dest
 void clearDataBlock(SourceDest &sd, uint32_t dest, int length) {
+	clearDataBlock(sd.destSave, dest, length);
+}
+
+void clearDataBlock(SaveBinary::Iterator &it, uint32_t dest, int length) {
 	if (length <= 0) {
 		js_error << "Invalid length for clearDataBlock:  " << length << std::endl;
 		return;
 	}
-	sd.destSave.seek(dest);
+	it.seek(dest);
 	for (int i = 0; i < length; i++) {
-		sd.destSave.setByte(0);
-		sd.destSave.next();
+		it.setByte(0);
+		it.next();
 	}
 }
 
@@ -81,11 +85,7 @@ void setFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) {
 		js_error << "Invalid bitIndex for setFlagBit:  " << bitIndex << std::endl;
 		return;
 	}
-	uint32_t byteAddress = baseAddress + (bitIndex / 8);
-	uint8_t mask = 1 << (bitIndex % 8);
-	uint8_t byte = it.getByte(byteAddress);
-	byte |= mask;
-	it.setByte(byteAddress, byte);
+	it.setBit(baseAddress + (bitIndex / 8), bitIndex % 8);
 }
 
 
@@ -95,13 +95,16 @@ void clearFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) 
 		js_error << "Invalid bitIndex for clearFlagBit:  " << bitIndex << std::endl;
 		return;
 	}
-	uint32_t byteAddress = baseAddress + (bitIndex / 8);
-	uint8_t mask = ~(1 << (bitIndex % 8));
-	uint8_t byte = it.getByte(byteAddress);
-	byte &= mask;
-	it.setByte(byteAddress, byte);
+	it.resetBit(baseAddress + (bitIndex / 8), bitIndex % 8);
 }
 
+void writeFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex, bool value) {
+	if (value) {
+		setFlagBit(it, baseAddress, bitIndex);
+	} else {
+		clearFlagBit(it, baseAddress, bitIndex);
+	}
+}
 
 // check if the specified bit based on bit index in the flag array from the base address is set
 bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) {
@@ -109,9 +112,7 @@ bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) 
 		js_error << "Invalid bitIndex for isFlagBitSet:  " << bitIndex << std::endl;
 		return false;
 	}
-	uint32_t byteAddress = baseAddress + (bitIndex / 8);
-	uint8_t mask = 1 << (bitIndex % 8);
-	return (it.getByte(byteAddress) & mask) != 0;
+	return it.getBit(baseAddress + (bitIndex / 8), bitIndex % 8);
 }
 
 // Calculate the newbox checksum for the given mon
@@ -146,6 +147,10 @@ uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddre
 		storedChecksum |= (msb << (0xF - i));
 	}
 	return storedChecksum;
+}
+
+bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress) {
+	return calculateNewboxChecksum(save, startAddress) == extractStoredNewboxChecksum(save, startAddress);
 }
 
 // Write the newbox checksum for the given mon
