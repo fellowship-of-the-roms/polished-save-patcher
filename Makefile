@@ -33,9 +33,11 @@ GEN_DIR := $(BUILD_DIR)/generated
 
 # Source files
 SOURCES := $(SRC_DIR)/core/CommonPatchFunctions.cpp \
+           $(SRC_DIR)/core/PokemonRecords.cpp \
            $(SRC_DIR)/core/SaveBinary.cpp \
            $(SRC_DIR)/core/SymbolDatabase.cpp \
            $(SRC_DIR)/core/Logging.cpp \
+           $(SRC_DIR)/patching/LegacyCenterWarp.cpp \
            $(SRC_DIR)/patching/PatchVersion7to8.cpp \
            $(SRC_DIR)/patching/PatchVersion7to8_unorderedmaps.cpp \
            $(SRC_DIR)/patching/PatchVersion8to9.cpp \
@@ -199,6 +201,7 @@ test-verified-saves:
 test-fixtures: test-verified-saves
 
 test: test-verified-saves
+	python3 tests/test_legacy_pokemon.py
 	python3 tests/test_version11.py
 
 test-v11:

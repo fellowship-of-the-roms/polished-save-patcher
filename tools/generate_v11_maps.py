@@ -92,7 +92,11 @@ def generate(repo):
             assert all(dest != "POKECENTER_2F" for dest, _ in warps)
             outside = new[warps[0][0]]
             lines.append(f"\t{{{pair[0]}, {pair[1]}, 1, {outside[0]}, {outside[1]}, {warps[0][1]}, true}}, // {name}: stairs removed; use entrance")
-    lines += ["};", "", "} // namespace patchVersion10to11Namespace", ""]
+    lines += ["};", "", "struct MapId { uint8_t group, number; };"]
+    for name in ("GOLDENROD_POKECOM_CENTER_1F", "CHERRYGROVE_POKECENTER_1F"):
+        group, number = new[name]
+        lines.append(f"constexpr MapId {name}{{{group}, {number}}};")
+    lines += ["", "} // namespace patchVersion10to11Namespace", ""]
     return "\n".join(lines)
 
 

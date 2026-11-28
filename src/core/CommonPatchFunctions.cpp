@@ -1,7 +1,9 @@
 #include "core/CommonPatchFunctions.h"
+#include "core/PokemonRecords.h"
+#include <limits>
 
 // calculate save checksum
-uint16_t calculateSaveChecksum(SaveBinary save, uint32_t start, uint32_t end) {
+uint16_t calculateSaveChecksum(const SaveBinary& save, uint32_t start, uint32_t end) {
 	if (start >= end) {
 		js_error << "Invalid start and end addresses for calculateSaveChecksum:  " << start << " " << end << std::endl;
 		return 0;
@@ -11,6 +13,59 @@ uint16_t calculateSaveChecksum(SaveBinary save, uint32_t start, uint32_t end) {
 		checksum += save.getByte(i);
 	}
 	return checksum;
+}
+
+void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage&)) {
+	struct MailRegion { const char* symbol; unsigned count; };
+	constexpr unsigned MAILBOX_CAPACITY = 10;
+	static constexpr MailRegion regions[] = {
+		{"sPartyMail", pokemon_record::PARTY_LENGTH}, {"sPartyMailBackup", pokemon_record::PARTY_LENGTH},
+		{"sMailbox", MAILBOX_CAPACITY}, {"sMailboxBackup", MAILBOX_CAPACITY},
+	};
+	for (const auto& region : regions) {
+		const auto source = sd.sourceSym.getSRAMAddress(region.symbol);
+		const auto dest = sd.destSym.getSRAMAddress(region.symbol);
+		for (unsigned slot = 0; slot < region.count; ++slot) {
+			const auto offset = slot * sizeof(MailMessage);
+			const auto record = loadStruct<MailMessage>(sd.sourceSave, source + offset);
+			writeStruct(sd.destSave, dest + offset, convert(record));
+		}
+	}
+}
+
+void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& symbols) {
+	save.setByte(symbols.getPlayerDataAddress("wCurMapSceneScriptCount"), 0);
+	save.setByte(symbols.getPlayerDataAddress("wCurMapCallbackCount"), 0);
+	save.setWord(symbols.getPlayerDataAddress("wCurMapSceneScriptPointer"), 0);
+}
+
+GameDataBlocks::GameDataBlocks(const SymbolDatabase& symbols)
+	: primary{symbols.getSRAMAddress("sGameData"), symbols.getSRAMAddress("sGameDataEnd"),
+	          symbols.getSRAMAddress("sChecksum")},
+	  backup{symbols.getSRAMAddress("sBackupGameData"), symbols.getSRAMAddress("sBackupGameDataEnd"),
+	         symbols.getSRAMAddress("sBackupChecksum")} {}
+
+bool GameDataBlocks::verify(const SaveBinary& save) const {
+	for (const auto* block : {&primary, &backup}) {
+		const auto expected = calculateSaveChecksum(save, block->begin, block->end);
+		const auto stored = save.getWord(block->checksum);
+		if (stored != expected) {
+			if (block == &primary) {
+				js_error << "sGameData: " << std::hex << block->begin << std::endl;
+				js_error << "sGameDataEnd: " << std::hex << block->end << std::endl;
+			}
+			js_error << (block == &primary ? "Checksum" : "Backup checksum")
+				<< " mismatch! Expected: " << std::hex << expected << ", got: " << stored << std::endl;
+			return false;
+		}
+	}
+	return true;
+}
+
+void GameDataBlocks::writeChecksums(SaveBinary& save) const {
+	for (const auto& block : {primary, backup}) {
+		save.setWord(block.checksum, calculateSaveChecksum(save, block.begin, block.end));
+	}
 }
 
 // copy length bytes from source to dest
@@ -115,54 +170,60 @@ bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) 
 	return it.getBit(baseAddress + (bitIndex / 8), bitIndex % 8);
 }
 
-// Calculate the newbox checksum for the given mon
-// Reference: https://github.com/Rangi42/polishedcrystal/blob/9bit/docs/newbox_format.md#checksum
-uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress) {
-	uint16_t checksum = 127;
+void remapEventFlags(SourceDest& sd, unsigned sourceBitCount, int destBytes,
+                     uint16_t (*mapId)(uint16_t)) {
+	const auto source = sd.sourceSym.getPlayerDataAddress("wEventFlags");
+	const auto dest = sd.destSym.getPlayerDataAddress("wEventFlags");
+	clearDataBlock(sd, dest, destBytes);
+	for (unsigned bit = 0; bit < sourceBitCount; ++bit) {
+		if (!isFlagBitSet(sd.sourceSave, source, bit)) continue;
+		const auto next = mapId(bit);
+		if (next == UINT16_MAX) {
+			js_warning << "Event flag " << std::dec << bit << " has no destination." << std::endl;
+			continue;
+		}
+		if (bit != next) js_info << "Event flag " << std::dec << bit << " converted to " << next << std::endl;
+		setFlagBit(sd.destSave, dest, next);
+	}
+}
 
-	// Process bytes 0x00 to 0x1F
-	for (int i = 0; i <= 0x1F; ++i) {
+namespace {
+// The ROM gives the name bytes different weights and stores the checksum MSB first.
+constexpr unsigned BOX_NAMES_OFFSET = offsetof(pokemon_record::BoxMon, nickname);
+constexpr unsigned CHECKSUM_BITS = std::numeric_limits<uint16_t>::digits;
+constexpr uint8_t NAME_DATA_MASK = 0x7f, CHECKSUM_BIT = 0x80;
+} // namespace
+
+uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress) {
+	uint16_t checksum = 127; // initial sum in the ROM's newbox routine
+	for (unsigned i = 0; i < BOX_NAMES_OFFSET; ++i) {
 		checksum += save.getByte(startAddress + i) * (i + 1);
 	}
-
-	// Process bytes 0x20 to 0x30
-	for (int i = 0x20; i <= 0x30; ++i) {
-		checksum += (save.getByte(startAddress + i) & 0x7F) * (i + 2);
+	for (unsigned i = BOX_NAMES_OFFSET; i < sizeof(pokemon_record::BoxMon); ++i) {
+		checksum += (save.getByte(startAddress + i) & NAME_DATA_MASK) * (i + 2);
 	}
-
-	// Clamp to 2 bytes
-	checksum &= 0xFFFF;
-
 	return checksum;
 }
 
-// Extract the stored newbox checksum for the given mon
-// Reference: https://github.com/Rangi42/polishedcrystal/blob/9bit/docs/newbox_format.md#checksum
 uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddress) {
-	uint16_t storedChecksum = 0;
-
-	// Read the most significant bits from 0x20 to 0x30
-	for (int i = 0; i <= 0xF; ++i) {
-		uint8_t msb = (save.getByte(startAddress + 0x20 + i) & 0x80) >> 7;
-		storedChecksum |= (msb << (0xF - i));
+	uint16_t checksum = 0;
+	for (unsigned bit = 0; bit < CHECKSUM_BITS; ++bit) {
+		const bool set = save.getByte(startAddress + BOX_NAMES_OFFSET + bit) & CHECKSUM_BIT;
+		checksum = (checksum << 1) | set;
 	}
-	return storedChecksum;
+	return checksum;
 }
 
 bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress) {
 	return calculateNewboxChecksum(save, startAddress) == extractStoredNewboxChecksum(save, startAddress);
 }
 
-// Write the newbox checksum for the given mon
-// Reference: https://github.com/Rangi42/polishedcrystal/blob/9bit/docs/newbox_format.md#checksum
 void writeNewboxChecksum(SaveBinary& save, uint32_t startAddress) {
-	uint16_t checksum = calculateNewboxChecksum(save, startAddress);
-
-	// write the most significant bits from 0x20 to 0x30
-	for (int i = 0; i <= 0xF; ++i) {
-		uint8_t byte = save.getByte(startAddress + 0x20 + i);
-		byte &= 0x7F; // clear the most significant bit
-		byte |= ((checksum >> (0xF - i)) & 0x1) << 7; // set the most significant bit
-		save.setByte(startAddress + 0x20 + i, byte);
+	const auto checksum = calculateNewboxChecksum(save, startAddress);
+	for (unsigned bit = 0; bit < CHECKSUM_BITS; ++bit) {
+		const auto address = startAddress + BOX_NAMES_OFFSET + bit;
+		const auto name = save.getByte(address) & NAME_DATA_MASK;
+		const bool set = checksum & (1u << (CHECKSUM_BITS - 1 - bit));
+		save.setByte(address, name | (set ? CHECKSUM_BIT : 0));
 	}
 }

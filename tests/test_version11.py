@@ -13,17 +13,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-PATCHER = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else ROOT / "build/polished_save_patcher"
+from save_data import DEFAULT_PATCHER, ROOT, box_checksum, sign_box, symbols
 
 
-def symbols(path):
-    result = {}
-    for line in path.read_text().splitlines():
-        match = re.fullmatch(r"([0-9a-fA-F]+):([0-9a-fA-F]+) (\S+)", line)
-        if match:
-            result[match[3]] = (int(match[1], 16), int(match[2], 16))
-    return result
+PATCHER = DEFAULT_PATCHER
+if __name__ == "__main__" and len(sys.argv) > 1:
+    PATCHER = Path(sys.argv.pop(1)).resolve()
 
 
 SYM = symbols(ROOT / "resources/version11/version11.sym")
@@ -62,19 +57,6 @@ def checksum_save(data):
     ):
         start = sram(checksum)
         data[start:start + 2] = (sum(data[sram(base):sram(end)]) & 0xffff).to_bytes(2, "little")
-
-
-def box_checksum(mon):
-    return (127 + sum((i + 1) * mon[i] for i in range(32))
-            + sum((i + 2) * (mon[i] & 127) for i in range(32, 49))) & 0xffff
-
-
-def sign_box(mon):
-    checksum = box_checksum(mon)
-    for index in range(17):
-        bit = (checksum >> (15 - index)) & 1 if index < 16 else 0
-        mon[32 + index] = (mon[32 + index] & 127) | (bit << 7)
-    return mon
 
 
 class Version11Tests(unittest.TestCase):

@@ -12,129 +12,92 @@
 #include "core/PatcherConstants.h"
 #include "core/Logging.h"
 #include <iostream>
+#include <iterator>
 #include <cstring>
 #include <stdexcept>
 #ifndef CLI_VERSION
 #include <emscripten/bind.h>
 #endif
 
-bool patch_save(const std::string &old_save_path, const std::string &new_save_path, int target_version, int dev_type = 0) {
-	bool success = true;
+namespace {
+using PatchFunction = bool (*)(SaveBinary&, SaveBinary&);
 
-	// Load the old save file
-	SaveBinary oldSave(old_save_path);
-	// copy the old save file to the new save file
-	SaveBinary newSave = oldSave;
-	// load the save version big endian word
+// Each function consumes the preceding function's destination format.
+constexpr int FIRST_SAVE_VERSION = 7;
+constexpr PatchFunction migrations[] = {
+	patchVersion7to8Namespace::patchVersion7to8,
+	patchVersion8to9Namespace::patchVersion8to9,
+	patchVersion9to10Namespace::patchVersion9to10,
+	patchVersion10to11Namespace::patchVersion10to11,
+};
+constexpr int LATEST_SAVE_VERSION = FIRST_SAVE_VERSION + std::size(migrations);
 
-	if (dev_type == 0) {
-		uint16_t saveVersion = oldSave.getWordBE(SAVE_VERSION_ABS_ADDRESS);
-		if (target_version < 8 || target_version > 11 || target_version <= saveVersion) {
-			js_error << "Choose a newer target save version between 8 and 11. Downgrades and repeated migrations are not supported." << std::endl;
+struct Repair {
+	const char* name;
+	PatchFunction apply;
+};
+
+// The browser's dev_type starts at 1 and is part of its public interface.
+constexpr Repair repairs[] = {
+	{"fixVersion8NoForm", fixVersion8NoFormNamespace::fixVersion8NoForm},
+	{"fixVersion9RegisteredKeyItems", fixVersion9RegisteredKeyItemsNamespace::fixVersion9RegisteredKeyItems},
+	{"fixVersion9PCWarpID", fixVersion9PCWarpIDNamespace::fixVersion9PCWarpID},
+	{"fixVersion9PGOBattleEvent", fixVersion9PGOBattleEventNamespace::fixVersion9PGOBattleEvent},
+	{"fixVersion9RoamMap", fixVersion9RoamMapNamespace::fixVersion9RoamMap},
+	{"fixVersion9MagikarpPlainForm", fixVersion9MagikarpPlainFormNamespace::fixVersion9MagikarpPlainForm},
+};
+
+/// Run each release migration in order. A failed step ends the chain before the file is written.
+bool migrate(SaveBinary& source, SaveBinary& destination, int target) {
+	const auto version = source.getWordBE(SAVE_VERSION_ABS_ADDRESS);
+	if (target <= FIRST_SAVE_VERSION || target > LATEST_SAVE_VERSION || target <= version) {
+		js_error << "Choose a newer target save version between 8 and 11. Downgrades and repeated migrations are not supported." << std::endl;
+		return false;
+	}
+	if (version < FIRST_SAVE_VERSION || version >= LATEST_SAVE_VERSION) {
+		js_error << "Unsupported save version: " << std::hex << version << std::endl;
+		return false;
+	}
+	for (int from = version; from < target; ++from) {
+		if (!migrations[from - FIRST_SAVE_VERSION](source, destination)) {
+			js_error << "Failed to patch save file from version " << std::dec << from << " to " << from + 1 << "." << std::endl;
 			return false;
 		}
-		if (saveVersion != 0x07 && saveVersion != 0x08 && saveVersion != 0x09 && saveVersion != 0x0A) {
-			js_error << "Unsupported save version: " << std::hex << saveVersion << std::endl;
-			success = false;
-		}
-		else {
-			if (saveVersion == 0x07 && target_version >= 8) {
-				if (!patchVersion7to8Namespace::patchVersion7to8(oldSave, newSave)) {
-					js_error << "Failed to patch save file from version 7 to 8." << std::endl;
-					success = false;
-				}
-				else {
-					js_info << "Patched save file from version 7 to 8." << std::endl;
-					saveVersion = 0x08; // Update the save version to 8
-					oldSave = newSave; // Update the old save to the new save
-				}
-			}
-			if (saveVersion == 0x08 && target_version >= 9) {
-				if (!patchVersion8to9Namespace::patchVersion8to9(oldSave, newSave)) {
-					js_error << "Failed to patch save file from version 8 to 9." << std::endl;
-					success = false;
-				}
-				else {
-					js_info << "Patched save file from version 8 to 9." << std::endl;
-					saveVersion = 0x09; // Update the save version to 9
-					oldSave = newSave; // Update the old save to the new save
-				}
-			}
-			if (saveVersion == 0x09 && target_version >= 10) {
-				if (!patchVersion9to10Namespace::patchVersion9to10(oldSave, newSave)) {
-					js_error << "Failed to patch save file from version 9 to 10." << std::endl;
-					success = false;
-				}
-				else {
-					js_info << "Patched save file from version 9 to 10." << std::endl;
-					saveVersion = 0x0A;
-					oldSave = newSave;
-				}
-			}
-			if (success && saveVersion == 0x0A && target_version >= 11) {
-				if (!patchVersion10to11Namespace::patchVersion10to11(oldSave, newSave)) {
-					js_error << "Failed to patch save file from version 10 to 11." << std::endl;
-					success = false;
-				}
-				else {
-					js_info << "Patched save file from version 10 to 11." << std::endl;
-				}
-			}
-		}
-	} else {
-		js_info << "Running a special one-off patch (dev_type=" << dev_type << ")..." << std::endl;
-		switch (dev_type) {
-		case 1:
-			if (!fixVersion8NoFormNamespace::fixVersion8NoForm(oldSave, newSave)) {
-				js_error << "fixVersion9NoForm failed." << std::endl;
-				success = false;
-			}
-			break;
-		case 2:
-			if (!fixVersion9RegisteredKeyItemsNamespace::fixVersion9RegisteredKeyItems(oldSave, newSave)) {
-				js_error << "fixVersion9RegisteredKeyItems failed." << std::endl;
-				success = false;
-			}
-			break;
-		case 3:
-			if (!fixVersion9PCWarpIDNamespace::fixVersion9PCWarpID(oldSave, newSave)) {
-				js_error << "fixVersion9PCWarpID failed." << std::endl;
-				success = false;
-			}
-			break;
-		case 4:
-			if (!fixVersion9PGOBattleEventNamespace::fixVersion9PGOBattleEvent(oldSave, newSave)) {
-				js_error << "fixVersion9PGOBattleEvent failed." << std::endl;
-				success = false;
-			}
-			break;
-		case 5:
-			if (!fixVersion9RoamMapNamespace::fixVersion9RoamMap(oldSave, newSave)) {
-				js_error << "fixVersion9RoamMap failed." << std::endl;
-				success = false;
-			}
-			break;
-		case 6:
-			if (!fixVersion9MagikarpPlainFormNamespace::fixVersion9MagikarpPlainForm(oldSave, newSave)) {
-				js_error << "fixVersion9MagikarpPlainForm failed." << std::endl;
-				success = false;
-			}
-			break;
-		default:
-			js_error << "Unknown dev_type: " << dev_type << std::endl;
-			success = false;
-			break;
-		}
+		js_info << "Patched save file from version " << std::dec << from << " to " << from + 1 << "." << std::endl;
+		if (from + 1 < target) source = destination;
 	}
-	if (success) {
-		js_info << "Saving file..." << std::endl;
-		newSave.save(new_save_path);
-		js_info << "File saved successfully!" << std::endl;
+	return true;
+}
+
+/// Run one browser-selected repair directly against its original save version.
+bool repair(SaveBinary& source, SaveBinary& destination, int type) {
+	js_info << "Running a special one-off patch (dev_type=" << type << ")..." << std::endl;
+	if (type < 1 || type > static_cast<int>(std::size(repairs))) {
+		js_error << "Unknown dev_type: " << type << std::endl;
+		return false;
 	}
-	return success;
+	const auto& selected = repairs[type - 1];
+	if (selected.apply(source, destination)) return true;
+	js_error << selected.name << " failed." << std::endl;
+	return false;
+}
+} // namespace
+
+/// Load the input, apply a release chain or one-off repair, and write only on success.
+bool patch_save(const std::string& old_save_path, const std::string& new_save_path, int target_version, int dev_type = 0) {
+	SaveBinary source(old_save_path);
+	SaveBinary destination = source;
+	const bool success = dev_type == 0 ? migrate(source, destination, target_version)
+	                                   : repair(source, destination, dev_type);
+	if (!success) return false;
+	js_info << "Saving file..." << std::endl;
+	destination.save(new_save_path);
+	js_info << "File saved successfully!" << std::endl;
+	return true;
 }
 
 #ifndef CLI_VERSION
+/// Expose the patch outcome as the success property consumed by the browser.
 emscripten::val patch_save_js(const std::string &old_save_path, const std::string &new_save_path, int target_version, int dev_type = 0) {
 	// Result object to return to JavaScript
 	emscripten::val result = emscripten::val::object();
@@ -144,6 +107,7 @@ emscripten::val patch_save_js(const std::string &old_save_path, const std::strin
 }
 #endif
 
+/// Read the big-endian save version for the browser target selector.
 uint16_t get_save_version(const std::string &old_save_path) {
 	SaveBinary oldSave(old_save_path);
 	return oldSave.getWordBE(SAVE_VERSION_ABS_ADDRESS);
@@ -179,7 +143,7 @@ int main(int argc, char* argv[]) {
 	return 1;
 #else
 	if (argc < 3) return usage(argv[0]);
-	int targetVersion = 11;
+	int targetVersion = LATEST_SAVE_VERSION;
 	if (argc >= 4) {
 		try {
 			targetVersion = std::stoi(argv[3]);
@@ -189,7 +153,7 @@ int main(int argc, char* argv[]) {
 			return usage(argv[0]);
 		}
 	}
-	if (targetVersion < 8 || targetVersion > 11) {
+	if (targetVersion <= FIRST_SAVE_VERSION || targetVersion > LATEST_SAVE_VERSION) {
 		js_error << "Unsupported target version: " << targetVersion << std::endl;
 		return usage(argv[0]);
 	}

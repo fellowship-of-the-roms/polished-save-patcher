@@ -7,65 +7,45 @@
 
 namespace patchVersion7to8Namespace {
 
-bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
-	// copy the old save file to the new save file
-	save8 = save7;
+namespace {
+/// Species discovered while converting box, party, Day Care and Hall of Fame records.
+struct DexEvidence {
+	std::vector<uint16_t> seen, caught;
+};
 
-	// create the iterators
-	SaveBinary::Iterator it7(save7, 0);
-	SaveBinary::Iterator it8(save8, 0);
-
-	// Load the version 7 and version 8 sym files
-	SymbolDatabase sym7(version7_sym_data, version7_sym_len);
-	SymbolDatabase sym8(version8_sym_data, version8_sym_len);
-
-	SourceDest sd = {it7, it8, sym7, sym8};
-
-	// get the checksum word from the version 7 save file
-	uint16_t save_checksum = save7.getWord(SAVE_CHECKSUM_ABS_ADDRESS);
-
-	// verify the checksum of the version 7 file matches the calculated checksum
-	// calculate the checksum from lookup symbol name "sGameData" to "sGameDataEnd"
-	uint16_t calculated_checksum = calculateSaveChecksum(save7, sym7.getSRAMAddress("sGameData"), sym7.getSRAMAddress("sGameDataEnd"));
-	if (save_checksum != calculated_checksum) {
-		js_error << "sGameData: " << std::hex << sym7.getSRAMAddress("sGameData") << std::endl;
-		js_error << "sGameDataEnd: " << std::hex << sym7.getSRAMAddress("sGameDataEnd") << std::endl;
-		js_error <<  "Checksum mismatch! Expected: " << std::hex << calculated_checksum << ", got: " << save_checksum << std::endl;
-		return false;
+/// Combine the mapped v7 Pokédex with the species/form indexes found in stored Pokémon.
+void rebuildDexFlags(SourceDest& sd, const char* name, const std::vector<uint16_t>& recorded) {
+	const auto source = sd.sourceSym.getPokemonDataAddress(name);
+	const auto dest = sd.destSym.getPokemonDataAddress(name);
+	clearDataBlock(sd, dest, flag_array(NUM_UNIQUE_POKEMON_V8));
+	for (uint16_t bit = 0; bit < NUM_POKEMON_V7; ++bit) {
+		if (!isFlagBitSet(sd.sourceSave, source, bit)) continue;
+		const uint16_t mappedBit = mapV7PkmnToV8(bit + 1) - 1;
+		if (mappedBit != INVALID_SPECIES) setFlagBit(sd.destSave, dest, mappedBit);
 	}
+	for (const auto species : recorded) setFlagBit(sd.destSave, dest, static_cast<uint16_t>(species - 1));
+}
 
-	// check the backup checksum word from the version 7 save file
-	uint16_t backup_checksum = save7.getWord(SAVE_BACKUP_CHECKSUM_ABS_ADDRESS);
-	// verify the backup checksum of the version 7 file matches the calculated checksum
-	// calculate the checksum from lookup symbol name "sBackupGameData" to "sBackupGameDataEnd"
-	uint16_t calculated_backup_checksum = calculateSaveChecksum(save7, sym7.getSRAMAddress("sBackupGameData"), sym7.getSRAMAddress("sBackupGameDataEnd"));
-	if (backup_checksum != calculated_backup_checksum) {
-		js_error <<  "Backup checksum mismatch! Expected: " << std::hex << calculated_backup_checksum << ", got: " << backup_checksum << std::endl;
-		return false;
+/// Record native catches in the ROM's two flag bytes, in its species order.
+void writeNativeCatchFlags(SourceDest& sd, const std::vector<uint16_t>& caught) {
+	static constexpr uint16_t speciesByBit[] = {
+		HO_OH_V8, LUGIA_V8, RAIKOU_V8, ENTEI_V8, SUICUNE_V8, ARTICUNO_V8, ZAPDOS_V8, MOLTRES_V8,
+		MEW_V8, MEWTWO_V8, CELEBI_V8, SUDOWOODO_V8,
+	};
+	const auto first = sd.destSym.getPlayerDataAddress("wPlayerCaught");
+	const auto second = sd.destSym.getPlayerDataAddress("wPlayerCaught2");
+	sd.destSave.setByte(first, 0);
+	sd.destSave.setByte(second, 0);
+	for (unsigned bit = 0; bit < std::size(speciesByBit); ++bit) {
+		if (std::find(caught.begin(), caught.end(), speciesByBit[bit]) != caught.end()) {
+			setFlagBit(sd.destSave, bit < 8 ? first : second, bit % 8);
+		}
 	}
+}
 
-	// check if the player in the PKMN Center 2nd Floor
-	uint8_t map_group = it7.getByte(sym7.getMapDataAddress("wMapGroup"));
-	it7.next();
-	uint8_t map_num = it7.getByte();
-	if (map_group != MON_CENTER_2F_GROUP || map_num != MON_CENTER_2F_MAP) {
-		js_error <<  "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
-		return false;
-	}
-
-	// Due to a change in map blocks for the SHAMOUTI_POKECENTER, we don't support saving here.
-	uint8_t prev_map_group = it7.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
-	uint8_t prev_map_num = it7.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
-	if (prev_map_group == SHAMOUTI_POKECENTER_1F.first && prev_map_num == SHAMOUTI_POKECENTER_1F.second) {
-		js_error << "Due to a change in map blocks, we cannot support saving in the Shamouti PKMN center!" << std::endl;
-		return false;
-	}
-
-	// Create vector to store seen mons
-	std::vector<uint16_t> seen_mons;
-	// Create vector to store caught mons
-	std::vector<uint16_t> caught_mons;
-
+/// Expand the box database and convert every checksummed entry in the two source banks.
+void migrateBoxes(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	migrateBoxData(sd, "sNewBox");
 	migrateBoxData(sd, "sBackupNewBox");
 
@@ -93,7 +73,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 		it8.seek(sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
 		if (newboxChecksumMatches(save8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8))) {
-			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8)), seen_mons, caught_mons);
+			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
 			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8), savemon);
 			// write the new checksum
 			writeNewboxChecksum(save8, sym8.getSRAMAddress("sBoxMons1A") + i * sizeof(savemon_struct_v8));
@@ -105,13 +85,17 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	for (int i = 0; i < MONDB_ENTRIES_A_V8; i++) {
 		it8.seek(sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
 		if (newboxChecksumMatches(save8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8))) {
-			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8)), seen_mons, caught_mons);
+			savemon = convertSavemonV7toV8(loadStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8)), evidence.seen, evidence.caught);
 			writeStruct<savemon_struct_v8>(it8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8), savemon);
 			// write the new checksum
 			writeNewboxChecksum(save8, sym8.getSRAMAddress("sBoxMons2A") + i * sizeof(savemon_struct_v8));
 		}
 	}
+}
 
+/// Move link records, facility state, mail and options into their v8 slots.
+void migrateRecordsAndOptions(SourceDest& sd) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy from [sLinkBattleResults, sLinkBattleStatsEnd)
 	js_info << "Copying from [sLinkBattleResults, sLinkBattleStatsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sLinkBattleResults"), sym8.getSRAMAddress("sLinkBattleResults"), sym7.getSRAMAddress("sLinkBattleStatsEnd") - sym7.getSRAMAddress("sLinkBattleResults"));
@@ -124,34 +108,9 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info << "Copying from [sPartyMail, sSaveVersion)" << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sPartyMail"), sym8.getSRAMAddress("sPartyMail"), sym7.getSRAMAddress("sSaveVersion") - sym7.getSRAMAddress("sPartyMail"));
 
-	// Fix sPartyMail
-	mailmsg_struct_v8 mailmsg;
-	js_info << "Fixing sPartyMail..." << std::endl;
-	for (int i = 0; i < PARTY_LENGTH; i++) {
-		mailmsg = convertMailmsgV7toV8(loadStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sPartyMail") + i * sizeof(mailmsg_struct_v8)));
-		writeStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sPartyMail") + i * sizeof(mailmsg_struct_v8), mailmsg);
-	}
-
-	// Fix sPartyMailBackup
-	js_info << "Fixing sPartyMailBackup..." << std::endl;
-	for (int i = 0; i < PARTY_LENGTH; i++) {
-		mailmsg = convertMailmsgV7toV8(loadStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sPartyMailBackup") + i * sizeof(mailmsg_struct_v8)));
-		writeStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sPartyMailBackup") + i * sizeof(mailmsg_struct_v8), mailmsg);
-	}
-
-	// Fix sMailbox
-	js_info << "Fixing sMailbox..." << std::endl;
-	for (int i = 0; i < MAILBOX_CAPACITY; i++) {
-		mailmsg = convertMailmsgV7toV8(loadStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sMailbox") + i * sizeof(mailmsg_struct_v8)));
-		writeStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sMailbox") + i * sizeof(mailmsg_struct_v8), mailmsg);
-	}
-
-	// Fix sMailboxBackup
-	js_info << "Fixing sMailboxBackup..." << std::endl;
-	for (int i = 0; i < MAILBOX_CAPACITY; i++) {
-		mailmsg = convertMailmsgV7toV8(loadStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sMailboxBackup") + i * sizeof(mailmsg_struct_v8)));
-		writeStruct<mailmsg_struct_v8>(it8, sym8.getSRAMAddress("sMailboxBackup") + i * sizeof(mailmsg_struct_v8), mailmsg);
-	}
+	// This SRAM area was already relocated. Convert its destination bytes in place.
+	SourceDest mail{it8, it8, sym8, sym8};
+	convertMailRecords(mail, convertMailmsgV7toV8);
 
 	// copy from [sUpgradeStep, sWritingBackup]
 	js_info << "Copying from [sUpgradeStep, sWritingBackup + 1]" << std::endl;
@@ -181,7 +140,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	// Reset Initial Options so the game asks the player to set them again.
 	js_info <<  "Resetting Initial Options..." << std::endl;
 	it8.setBit(RESET_INIT_OPTS);
+}
 
+/// Expand each object with its palette index and move the surrounding player state.
+void migratePlayerObjects(SourceDest& sd, const SaveBinary& save7) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy from [wPlayerData, wObjectStructs)
 	js_info <<  "Copying from [wPlayerData, wObjectStructs)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wPlayerData"), sym8.getPlayerDataAddress("wPlayerData"), sym7.getPlayerDataAddress("wObjectStructs") - sym7.getPlayerDataAddress("wPlayerData"));
@@ -251,7 +214,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	// copy from [wPokemonJournals, wPokemonJournalsEnd)
 	js_info <<  "Copying from [wPok****Journals, wPok****JournalsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wPokemonJournals"), sym8.getPlayerDataAddress("wPokemonJournals"), sym7.getPlayerDataAddress("wPokemonJournalsEnd") - sym7.getPlayerDataAddress("wPokemonJournals"));
+}
 
+/// Convert the key-item bitset and remap bag and PC item IDs.
+void migrateInventory(SourceDest& sd) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy from [wTMsHMs, wTMsHMsEnd)
 	js_info <<  "Copying from [wTMsHMs, wTMsHMsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wTMsHMs"), sym8.getPlayerDataAddress("wTMsHMs"), sym7.getPlayerDataAddress("wTMsHMsEnd") - sym7.getPlayerDataAddress("wTMsHMs"));
@@ -297,7 +264,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	// copy from [wApricorns, wApricorns + NUM_APRICORNS)
 	js_info << "Copying from [wApricorns, wApricorns + NUM_APRICORNS)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wApricorns"), sym8.getPlayerDataAddress("wApricorns"), NUM_APRICORNS);
+}
 
+/// Move persistent scenes, translate event IDs and initialize the Navel Rock event.
+void migrateScenesAndEvents(SourceDest& sd) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy from [wPokegearFlags, wAlways0SceneID)
 	js_info <<  "Copy from [wPok*gearFlags, wAlways0SceneID)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wPokegearFlags"), sym8.getPlayerDataAddress("wPokegearFlags"), sym7.getPlayerDataAddress("wAlways0SceneID") - sym7.getPlayerDataAddress("wPokegearFlags"));
@@ -318,38 +289,16 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info <<  "Copy from [wE***LabSceneID, wEventFlags)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wElmsLabSceneID"), sym7.getPlayerDataAddress("wEventFlags") - sym7.getPlayerDataAddress("wElmsLabSceneID"));
 
-	// clear it8 wEventFlags
-	js_info <<  "Clearing save 8 [wEventFalgs, wEventFlags + flag_array(NUM_EVENTS))" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wEventFlags"), flag_array(NUM_EVENTS));
-
-	it8.seek(sym8.getPlayerDataAddress("wEventFlags"));
-	// wEventFlags is a flag_array of NUM_EVENTS bits. If v7 bit is set, lookup the bit index in the map and set the corresponding bit in v8
-	js_info <<  "Patching wEventFlags..." << std::endl;
-	for (int i = 0; i < NUM_EVENTS; i++) {
-		// check if the bit is set
-		if (isFlagBitSet(it7, sym7.getPlayerDataAddress("wEventFlags"), i)) {
-			// get the event flag index is equal to the bit index
-			uint16_t eventFlagIndex = i;
-			// map the version 7 event flag to the version 8 event flag
-			uint16_t eventFlagIndexV8 = mapV7EventFlagToV8(eventFlagIndex);
-			// if the event flag is found set the corresponding bit in it8
-			if (eventFlagIndexV8 != INVALID_EVENT_FLAG) {
-				// print found event flagv7 and converted event flagv8
-				if (eventFlagIndex != eventFlagIndexV8){
-					js_info <<  "Event Flag " << std::dec << eventFlagIndex << " converted to " << eventFlagIndexV8 << std::endl;
-				}
-				setFlagBit(it8, sym8.getPlayerDataAddress("wEventFlags"), eventFlagIndexV8);
-			} else {
-				// warn we couldn't find v7 event flag in v8
-				js_warning <<  "Event Flag " << eventFlagIndex << " not found in version 8 event flag list." << std::endl;
-			}
-		}
-	}
+	remapEventFlags(sd, NUM_EVENTS, flag_array(NUM_EVENTS), mapV7EventFlagToV8);
 
 	// Initialize EVENT_CRYS_IN_NAVEL_ROCK
 	js_info << "Initialize EVENT_CRYS_IN_NAVEL_ROCK..." << std::endl;
 	setFlagBit(it8, sym8.getPlayerDataAddress("wEventFlags"), EVENT_CRYS_IN_NAVEL_ROCK);
+}
 
+/// Move the remaining player data and convert phone contacts to a bitset.
+void migratePlayerProgress(SourceDest& sd) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy v7 wCurBox to v8 wCurBox
 	js_info <<  "Copy wCurBox" << std::endl;
 	copyDataByte(sd, sym7.getPlayerDataAddress("wCurBox"), sym8.getPlayerDataAddress("wCurBox"));
@@ -429,7 +378,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	// copy from [wParkBallsRemaining, wPlayerDataEnd)
 	js_info <<  "Copy from [wParkBallsRemaining, wPlayerDataEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wParkBallsRemaining"), sym8.getPlayerDataAddress("wParkBallsRemaining"), sym7.getPlayerDataAddress("wPlayerDataEnd") - sym7.getPlayerDataAddress("wParkBallsRemaining"));
+}
 
+/// Translate Fly flags and persistent map references into the new map layout.
+void migrateMapData(SourceDest& sd) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// clear wVisitedSpawns in v8 before patching
 	js_info <<  "Clear wVisitedSpawns..." << std::endl;
 	clearDataBlock(sd, sym8.getMapDataAddress("wVisitedSpawns"), flag_array(NUM_SPAWNS_V8));
@@ -467,7 +420,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wBackupMapGroup"), sym8.getMapDataAddress("wBackupMapGroup"), sym7.getMapDataAddress("wBackupMapNumber"), sym8.getMapDataAddress("wBackupMapNumber"), "wBackupMap");
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wLastSpawnMapGroup"), sym8.getMapDataAddress("wLastSpawnMapGroup"), sym7.getMapDataAddress("wLastSpawnMapNumber"), sym8.getMapDataAddress("wLastSpawnMapNumber"), "wLastSpawnMap");
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wMapGroup"), sym8.getMapDataAddress("wMapGroup"), sym7.getMapDataAddress("wMapNumber"), sym8.getMapDataAddress("wMapNumber"), "wMap");
+}
 
+/// Convert the party, Day Care and contest records and move the surrounding Pokémon data.
+void migratePartyAndDayCare(SourceDest& sd, DexEvidence& evidence) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// Copy wPartyCount
 	js_info <<  "Copy wPartyCount..." << std::endl;
 	copyDataByte(sd, sym7.getPokemonDataAddress("wPartyCount"), sym8.getPokemonDataAddress("wPartyCount"));
@@ -488,7 +445,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 		if (species == 0x00) {
 			continue;
 		}
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8)), seen_mons, caught_mons);
+		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8)), evidence.seen, evidence.caught);
 		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8), partymon);
 	}
 
@@ -533,7 +490,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info <<  "fix and copy wBreedMon1..." << std::endl;
 	uint16_t species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon1Species"));
 	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1")), seen_mons, caught_mons);
+		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1")), evidence.seen, evidence.caught);
 		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1"), breedmon);
 	}
 
@@ -541,7 +498,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info <<  "Fix wBreedMon2Species..." << std::endl;
 	species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon2Species"));
 	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2")), seen_mons, caught_mons);
+		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2")), evidence.seen, evidence.caught);
 		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2"), breedmon);
 	}
 
@@ -561,57 +518,27 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info <<  "Fix wContestMon..." << std::endl;
 	species = it8.getByte(sym8.getPokemonDataAddress("wContestMonSpecies"));
 	if (species != 0x00) {
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon")), seen_mons, caught_mons);
+		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon")), evidence.seen, evidence.caught);
 		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon"), partymon);
 	}
 
 	mapAndWriteMapGroupNumber(sd, sym7.getPokemonDataAddress("wDunsparceMapGroup"), sym8.getPokemonDataAddress("wDunsparceMapGroup"), sym7.getPokemonDataAddress("wDunsparceMapNumber"), sym8.getPokemonDataAddress("wDunsparceMapNumber"), "wDunsp****");
 
-	roam_struct_v8 roammon;
-	js_info << "Fix wRoamMon1..." << std::endl;
-	species = it8.getByte(sym8.getPokemonDataAddress("wRoamMon1Species"));
-	if (species != 0x00) {
-		js_info << "wRoamMon1Species is 0x" << std::hex << static_cast<int>(species) << " converting struct" << std::endl;
-		roammon = convertRoamV7toV8(loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon1")));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon1"), roammon);
-	}
-	else {
-		js_info << "wRoamMon1Species is 0x00, setting map to -1, -1" << std::endl;
-		roammon = loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon1"));
-		roammon.setMap(std::tuple <uint8_t, uint8_t>(-1, -1));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon1"), roammon);
-	}
-
-	js_info << "Fix wRoamMon2..." << std::endl;
-	species = it8.getByte(sym8.getPokemonDataAddress("wRoamMon2Species"));
-	if (species != 0x00) {
-		js_info << "wRoamMon2Species is 0x" << std::hex << static_cast<int>(species) << " converting struct" << std::endl;
-		roammon = convertRoamV7toV8(loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon2")));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon2"), roammon);
-	}
-	else {
-		js_info << "wRoamMon2Species is 0x00, setting map to -1, -1" << std::endl;
-		roammon = loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon2"));
-		roammon.setMap(std::tuple <uint8_t, uint8_t>(-1, -1));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon2"), roammon);
-	}
-
-	js_info << "Fix wRoamMon3..." << std::endl;
-	species = it8.getByte(sym8.getPokemonDataAddress("wRoamMon3Species"));
-	if (species != 0x00) {
-		js_info << "wRoamMon3Species is 0x" << std::hex << static_cast<int>(species) << " converting struct" << std::endl;
-		roammon = convertRoamV7toV8(loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon3")));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon3"), roammon);
-	} else {
-		js_info << "wRoamMon3Species is 0x00, setting map to -1, -1" << std::endl;
-		roammon = loadStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon3"));
-		roammon.setMap(std::tuple <uint8_t, uint8_t>(-1, -1));
-		writeStruct<roam_struct_v8>(it8, sym8.getPokemonDataAddress("wRoamMon3"), roammon);
+	for (const auto name : {"wRoamMon1", "wRoamMon2", "wRoamMon3"}) {
+		const auto address = sym8.getPokemonDataAddress(name);
+		auto roamer = loadStruct<roam_struct_v8>(it8, address);
+		js_info << "Fix " << name << "..." << std::endl;
+		if (roamer.species != 0) {
+			roamer = convertRoamV7toV8(roamer);
+		} else {
+			roamer.setMap({0xff, 0xff});
+		}
+		writeStruct(it8, address, roamer);
 	}
 
 	// clear 4 unused bytes after wRoamMon3
 	js_info << "Clear 4 unused bytes after wRoamMon3..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wRoamMon3") + sizeof(roammon), 4);
+	clearDataBlock(sd, sym8.getPokemonDataAddress("wRoamMon3") + sizeof(roam_struct_v8), 4);
 
 	// fix wRegisteredItems...
 	js_info << "Fix wRegisteredItems..." << std::endl;
@@ -626,7 +553,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 			it8.setByte(sym8.getPokemonDataAddress("wRegisteredItems") + i, 0x00);
 		}
 	}
+}
 
+/// Preserve the historical backup snapshot and collect Pokédex evidence from Hall of Fame teams.
+void migrateHallOfFame(SourceDest& sd, SaveBinary& save8, DexEvidence& evidence) {
+	auto& [it7, it8, sym7, sym8] = sd;
 	// copy sCheckValue2
 	js_info <<  "Copy sCheckValue2..." << std::endl;
 	copyDataByte(sd, sym7.getSRAMAddress("sCheckValue2"), sym8.getSRAMAddress("sCheckValue2"));
@@ -641,168 +572,67 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	js_info <<  "Copy from sHallOfFame to sHallOfFameEnd..." << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sHallOfFame"), sym8.getSRAMAddress("sHallOfFame"), sym8.getSRAMAddress("sHallOfFameEnd") - sym8.getSRAMAddress("sHallOfFame"));
 
-	hofmon_struct_v8 hofmon;
-	// fix the hall of fame mon species
-	js_info <<  "Fix hall of fame mon..." << std::endl;
-	for (int i = 0; i < NUM_HOF_TEAMS_V8; i++) {
-		for (int j = 0; j < PARTY_LENGTH; j++){
-			it8.seek(sym8.getSRAMAddress("sHallOfFame01Mon1") + i * HOF_LENGTH);
-			uint16_t species = it8.getByte(it8.getAddress() + j * sizeof(hofmon_struct_v8));
-			if (species == 0x00) {
-				continue;
-			}
-			hofmon = convertHofmonV7toV8(loadStruct<hofmon_struct_v8>(it8, sym8.getSRAMAddress("sHallOfFame01Mon1") + i * HOF_LENGTH + j * sizeof(hofmon_struct_v8)), seen_mons, caught_mons);
-			writeStruct<hofmon_struct_v8>(it8, sym8.getSRAMAddress("sHallOfFame01Mon1") + i * HOF_LENGTH + j * sizeof(hofmon_struct_v8), hofmon);
+	const auto firstTeam = sym8.getSRAMAddress("sHallOfFame");
+	for (int team = 0; team < NUM_HOF_TEAMS_V8; ++team) {
+		const auto address = firstTeam + team * sizeof(pokemon_record::HallOfFameTeam);
+		auto record = loadStruct<pokemon_record::HallOfFameTeam>(it8, address);
+		for (auto& mon : record.party) {
+			if (mon.species != 0) mon = convertHofmonV7toV8(mon, evidence.seen, evidence.caught);
 		}
+		writeStruct(it8, address, record);
+	}
+}
+
+} // namespace
+
+bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
+	// copy the old save file to the new save file
+	save8 = save7;
+
+	// create the iterators
+	SaveBinary::Iterator it7(save7, 0);
+	SaveBinary::Iterator it8(save8, 0);
+
+	// Load the version 7 and version 8 sym files
+	SymbolDatabase sym7(version7_sym_data, version7_sym_len);
+	SymbolDatabase sym8(version8_sym_data, version8_sym_len);
+
+	SourceDest sd = {it7, it8, sym7, sym8};
+
+	if (!GameDataBlocks(sym7).verify(save7)) return false;
+
+	// check if the player in the PKMN Center 2nd Floor
+	uint8_t map_group = it7.getByte(sym7.getMapDataAddress("wMapGroup"));
+	it7.next();
+	uint8_t map_num = it7.getByte();
+	if (map_group != MON_CENTER_2F_GROUP || map_num != MON_CENTER_2F_MAP) {
+		js_error <<  "Player is not in the PKMN Center 2nd Floor. Go to where you heal in game, and head upstairs. Then re-save your game and try again." << std::endl;
+		return false;
 	}
 
-	// clear wPokedexCaught in v8 before patching
-	js_info << "Clear w****dexCaught..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wPokedexCaught"), flag_array(NUM_UNIQUE_POKEMON_V8));
-
-
-	// wPokedexCaught is a flag_array of NUM_POKEMON_V7 bits. If v7 bit is set, lookup the bit index in the map and set the corresponding bit in v8
-	js_info <<  "Patching w****dexCaught..." << std::endl;
-	it7.seek(sym7.getPokemonDataAddress("wPokedexCaught"));
-	it8.seek(sym8.getPokemonDataAddress("wPokedexCaught"));
-	for (int i = 0; i < NUM_POKEMON_V7; i++) {
-		// check if the bit is set
-		if (isFlagBitSet(it7, sym7.getPokemonDataAddress("wPokedexCaught"), i)) {
-			// get the pokemon index is equal to the bit index
-			uint16_t pokemonIndex = i + 1;
-			// map the version 7 pokemon to the version 8 pokemon
-			uint16_t pokemonIndexV8 = mapV7PkmnToV8(pokemonIndex) - 1;
-			// if the pokemon is found set the corresponding bit in it8
-			if (pokemonIndexV8 != INVALID_SPECIES) {
-				// print found pokemonv7 and converted pokemonv8
-				if (pokemonIndex != pokemonIndexV8 + 1){
-					js_info <<  "dex Caught Mon " << std::hex << static_cast<int>(pokemonIndex) << " converted to " << std::hex << static_cast<int>(pokemonIndexV8) << std::endl;
-				}
-				// set the bit
-				setFlagBit(it8, sym8.getPokemonDataAddress("wPokedexCaught"), pokemonIndexV8);
-			}
-		}
-	}
-	// for each caught mon in vector caught_mons, set the corresponding bit in it8
-	for (uint16_t mon : caught_mons){
-		uint16_t monIndexV8 = mon - 1;
-		if (!isFlagBitSet(it8, sym8.getPokemonDataAddress("wPokedexCaught"), monIndexV8)) {
-			setFlagBit(it8, sym8.getPokemonDataAddress("wPokedexCaught"), monIndexV8);
-			js_info << "Found caught mon " << std::hex << static_cast<int>(mon) << std::endl;
-		}
+	// Due to a change in map blocks for the SHAMOUTI_POKECENTER, we don't support saving here.
+	uint8_t prev_map_group = it7.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
+	uint8_t prev_map_num = it7.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
+	if (prev_map_group == SHAMOUTI_POKECENTER_1F.first && prev_map_num == SHAMOUTI_POKECENTER_1F.second) {
+		js_error << "Due to a change in map blocks, we cannot support saving in the Shamouti PKMN center!" << std::endl;
+		return false;
 	}
 
-	// clear wPokedexSeen in v8 before patching
-	js_info << "Clear w****dexSeen..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wPokedexSeen"), flag_array(NUM_UNIQUE_POKEMON_V8));
+	DexEvidence evidence;
+	migrateBoxes(sd, save8, evidence);
+	migrateRecordsAndOptions(sd);
+	migratePlayerObjects(sd, save7);
+	migrateInventory(sd);
+	migrateScenesAndEvents(sd);
+	migratePlayerProgress(sd);
+	migrateMapData(sd);
+	migratePartyAndDayCare(sd, evidence);
+	migrateHallOfFame(sd, save8, evidence);
+	rebuildDexFlags(sd, "wPokedexCaught", evidence.caught);
+	rebuildDexFlags(sd, "wPokedexSeen", evidence.seen);
+	writeNativeCatchFlags(sd, evidence.caught);
 
-	// wPokedexSeen is a flag_array of NUM_POKEMON_V7 bits. If v7 bit is set, lookup the bit index in the map and set the corresponding bit in v8
-	js_info <<  "Patching w****dexSeen..." << std::endl;
-	it7.seek(sym7.getPokemonDataAddress("wPokedexSeen"));
-	it8.seek(sym8.getPokemonDataAddress("wPokedexSeen"));
-	for (int i = 0; i < NUM_POKEMON_V7; i++) {
-		// check if the bit is set
-		if (isFlagBitSet(it7, sym7.getPokemonDataAddress("wPokedexSeen"), i)) {
-			// get the pokemon index is equal to the bit index
-			uint16_t pokemonIndex = i + 1;
-			// map the version 7 pokemon to the version 8 pokemon
-			uint16_t pokemonIndexV8 = mapV7PkmnToV8(pokemonIndex) - 1;
-			// if the pokemon is found set the corresponding bit in it8
-			if (pokemonIndexV8 != INVALID_SPECIES) {
-				// print found pokemonv7 and converted pokemonv8
-				if (pokemonIndex != pokemonIndexV8 + 1){
-					js_info <<  "Dex Seen Mon " << std::hex << static_cast<int>(pokemonIndex) << " converted to " << std::hex << static_cast<int>(pokemonIndexV8) << std::endl;
-				}
-				// set the bit
-				setFlagBit(it8, sym8.getPokemonDataAddress("wPokedexSeen"), pokemonIndexV8);
-			}
-		}
-	}
-	// for each seen mon in vector seen_mons, set the corresponding bit in it8
-	for (uint16_t mon : seen_mons){
-		uint16_t monIndexV8 = mon - 1;
-		if (!isFlagBitSet(it8, sym8.getPokemonDataAddress("wPokedexSeen"), monIndexV8)) {
-			setFlagBit(it8, sym8.getPokemonDataAddress("wPokedexSeen"), monIndexV8);
-			js_info << "Found seen mon " << std::hex << static_cast<int>(mon) << std::endl;
-		}
-	}
-
-	// Clear wPlayerCaught and wPlayerCaught2
-	js_info << "Clear wPlayerCaught..." << std::endl;
-	it8.setByte(sym8.getPlayerDataAddress("wPlayerCaught"), 0x00);
-	it8.setByte(sym8.getPlayerDataAddress("wPlayerCaught2"), 0x00);
-	// check if HO_OH_V8 is in caught_mons, if so set bit 0 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), HO_OH_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 0);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(HO_OH_V8) << std::endl;
-	}
-	// check if LUGIA_V8 is in caught_mons, if so set bit 1 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), LUGIA_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 1);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(LUGIA_V8) << std::endl;
-	}
-	// check if RAIKOU_V8 is in caught_mons, if so set bit 2 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), RAIKOU_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 2);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(RAIKOU_V8) << std::endl;
-	}
-	// check if ENTEI_V8 is in caught_mons, if so set bit 3 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), ENTEI_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 3);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(ENTEI_V8) << std::endl;
-	}
-	// check if SUICUNE_V8 is in caught_mons, if so set bit 4 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), SUICUNE_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 4);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(SUICUNE_V8) << std::endl;
-	}
-	// check if ARTICUNO_V8 is in caught_mons, if so set bit 5 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), ARTICUNO_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 5);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(ARTICUNO_V8) << std::endl;
-	}
-	// check if ZAPDOS_V8 is in caught_mons, if so set bit 6 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), ZAPDOS_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 6);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(ZAPDOS_V8) << std::endl;
-	}
-	// check if MOLTRES_V8 is in caught_mons, if so set bit 7 in wPlayerCaught
-	if (std::find(caught_mons.begin(), caught_mons.end(), MOLTRES_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught"), 7);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(MOLTRES_V8) << std::endl;
-	}
-	// check if MEW_V8 is in caught_mons, if so set bit 0 in wPlayerCaught2
-	if (std::find(caught_mons.begin(), caught_mons.end(), MEW_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught2"), 0);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(MEW_V8) << std::endl;
-	}
-	// check if MEWTWO_V8 is in caught_mons, if so set bit 1 in wPlayerCaught2
-	if (std::find(caught_mons.begin(), caught_mons.end(), MEWTWO_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught2"), 1);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(MEWTWO_V8) << std::endl;
-	}
-	// check if CELEBI_V8 is in caught_mons, if so set bit 2 in wPlayerCaught2
-	if (std::find(caught_mons.begin(), caught_mons.end(), CELEBI_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught2"), 2);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(CELEBI_V8) << std::endl;
-	}
-	// check if SUDOWOODO_V8 is in caught_mons, if so set bit 3 in wPlayerCaught2
-	if (std::find(caught_mons.begin(), caught_mons.end(), SUDOWOODO_V8) != caught_mons.end()) {
-		setFlagBit(it8, sym8.getPlayerDataAddress("wPlayerCaught2"), 3);
-		js_info << "Found caught mon " << std::hex << static_cast<int>(SUDOWOODO_V8) << std::endl;
-	}
-
-	// set v8 wCurMapSceneScriptCount and wCurMapCallbackCount to 0
-	// set v8 wCurMapSceneScriptPointer word to 0
-	// this is done to prevent the game from running any map scripts on load
-	js_info <<  "Set wCurMapSceneScriptCount and wCurMapCallbackCount to 0..." << std::endl;
-	it8.seek(sym8.getPlayerDataAddress("wCurMapSceneScriptCount"));
-	it8.setByte(0);
-	it8.seek(sym8.getPlayerDataAddress("wCurMapCallbackCount"));
-	it8.setByte(0);
-	js_info <<  "Set wCurMapSceneScriptPointer to 0..." << std::endl;
-	it8.seek(sym8.getPlayerDataAddress("wCurMapSceneScriptPointer"));
-	it8.setWord(0);
+	clearCachedSceneScripts(it8, sym8);
 
 	// write the new save version number big endian
 	js_info <<  "Write new save version number..." << std::endl;
@@ -815,13 +645,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 
 	// write new checksums to the version 8 save file
 	js_info <<  "Write new checksums..." << std::endl;
-	uint16_t new_checksum = calculateSaveChecksum(save8, sym8.getSRAMAddress("sGameData"), sym8.getSRAMAddress("sGameDataEnd"));
-	save8.setWord(SAVE_CHECKSUM_ABS_ADDRESS, new_checksum);
-
-	// write new backup checksums to the version 8 save file
-	js_info <<  "Write new backup checksums..." << std::endl;
-	uint16_t new_backup_checksum = calculateSaveChecksum(save8, sym8.getSRAMAddress("sBackupGameData"), sym8.getSRAMAddress("sBackupGameDataEnd"));
-	save8.setWord(SAVE_BACKUP_CHECKSUM_ABS_ADDRESS, new_backup_checksum);
+	GameDataBlocks(sym8).writeChecksums(save8);
 
 	// write the modified save file to the output file and print success message
 	js_info <<  "Sucessfully patched to 3.0.0 save version 8!" << std::endl;
@@ -933,220 +757,71 @@ void mapAndWriteMapGroupNumber(SourceDest &sd, uint32_t mapGroupAddr7, uint32_t 
 	sd.destSave.setByte(mapNumberAddr8, std::get<1>(v8Map));
 }
 
-savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& savemon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons) {
-	// input is a savemon_struct_v8 because we convert in place
-	savemon_struct_v8 new_savemon = {};
-	uint16_t species_v8 = mapV7PkmnToV8(savemon.species);
-	if (species_v8 == INVALID_SPECIES) {
-		js_error << "Savemon species " << std::hex << static_cast<int>(savemon.species) << " not found in version 8 mon list." << std::endl;
-		return savemon;
+namespace {
+/// Translate the common fields of breed_struct and savemon_struct. Starting from the
+/// original record preserves each format's distinct PP, stat, name and extra bytes.
+template <typename Mon>
+Mon convertStoredMon(const Mon& old, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
+	const auto species = mapV7PkmnToV8(old.species);
+	if (species == INVALID_SPECIES) {
+		js_error << "Unmapped v7 species " << std::hex << static_cast<int>(old.species) << std::endl;
+		return old;
 	}
-	if (savemon.species != species_v8) {
-		js_info << "Savemon species " << std::hex << static_cast<int>(savemon.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
-	}
-	new_savemon.setExtSpecies(species_v8);
-	uint8_t item = mapV7ItemToV8(savemon.item);
-	if (item == 0xFF) {
-		js_error << "Savemon item " << std::hex << static_cast<int>(savemon.item) << " not found in version 8 item list." << std::endl;
-		new_savemon.item = 0; // NO_ITEM
-	}
-	else {
-		if (savemon.item != item) {
-			js_info << "Savemon item " << std::hex << static_cast<int>(savemon.item) << " converted to " << std::hex << static_cast<int>(item) << std::endl;
+	Mon result = old;
+	auto& form = result.personality.form;
+	form.setSpeciesId(result.species, species);
+	if (form.id() == 0) form.setForm(pokemon_record::PLAIN_FORM);
+
+	// Surf and Fly are distinguished by the first matching move in party order.
+	uint16_t dexIndex = INVALID_SPECIES;
+	if (species == PIKACHU_V8) {
+		for (const auto move : old.moves) {
+			if (move != SURF_V7 && move != FLY_V7) continue;
+			form.setForm(move == SURF_V7 ? PIKACHU_SURF_FORM_V7 : PIKACHU_FLY_FORM_V7);
+			dexIndex = mapV7SpeciesFormToV8Extspecies(old.species, form.id());
+			break;
 		}
-		new_savemon.item = item;
-	}
-	std::memcpy(new_savemon.moves, savemon.moves, sizeof(savemon.moves));
-	new_savemon.id = savemon.id;
-	std::memcpy(new_savemon.exp, savemon.exp, sizeof(savemon.exp));
-	std::memcpy(new_savemon.evs, savemon.evs, sizeof(savemon.evs));
-	std::memcpy(new_savemon.dvs, savemon.dvs, sizeof(savemon.dvs));
-	new_savemon.setShiny(savemon.isShiny());
-	new_savemon.setAbility(savemon.getAbility());
-	new_savemon.setNature(savemon.getNature());
-	new_savemon.setGender(savemon.getGender());
-	new_savemon.setEgg(savemon.isEgg());
-	if (savemon.getForm() == 0x00) {
-		new_savemon.setForm(0x01);
 	} else {
-		new_savemon.setForm(savemon.getForm());
+		dexIndex = mapV7SpeciesFormToV8Extspecies(old.species, old.personality.form.id());
 	}
-	uint16_t extspecies_v8;
-	if (species_v8 == PIKACHU_V8) {
-		// for NUM_MOVES, scan for SURF_V7 and FLY_V7
-		for (int j = 0; j < NUM_MOVES; j++) {
-			uint8_t move = savemon.moves[j];
-			if (move == SURF_V7) {
-				new_savemon.setForm(PIKACHU_SURF_FORM_V7);
-				extspecies_v8 = mapV7SpeciesFormToV8Extspecies(savemon.species, PIKACHU_SURF_FORM_V7);
-				break;
-			}
-			else if (move == FLY_V7) {
-				new_savemon.setForm(PIKACHU_FLY_FORM_V7);
-				extspecies_v8 = mapV7SpeciesFormToV8Extspecies(savemon.species, PIKACHU_FLY_FORM_V7);
-				break;
-			}
-		}
+	// The original box migration also supplied base species as evidence.
+	if constexpr (std::is_same_v<Mon, savemon_struct_v8>) {
+		if (dexIndex == INVALID_SPECIES) dexIndex = species;
 	}
-	else {
-		extspecies_v8 = mapV7SpeciesFormToV8Extspecies(savemon.species, savemon.getForm());
+	if (dexIndex != INVALID_SPECIES) {
+		seen.push_back(dexIndex);
+		caught.push_back(dexIndex);
 	}
-	if (extspecies_v8 != INVALID_SPECIES) {
-		seen_mons.push_back(extspecies_v8);
-		caught_mons.push_back(extspecies_v8);
-	} else {
-		seen_mons.push_back(new_savemon.getExtSpecies());
-		caught_mons.push_back(new_savemon.getExtSpecies());
-	}
-	if (species_v8 == MAGIKARP_V8) {
-		uint8_t form = mapV7MagikarpFormToV8(savemon.getForm());
-		if (form == 0xFF) {
-			js_warning << "Magikarp form " << std::hex << static_cast<int>(savemon.getForm()) << " not found in version 8 form list." << std::endl;
+	if (species == MAGIKARP_V8) {
+		const auto mapped = mapV7MagikarpFormToV8(old.personality.form.id());
+		if (mapped == 0xff) {
+			js_warning << "Unmapped v7 Magikarp form " << std::hex << static_cast<int>(old.personality.form.id()) << std::endl;
 		} else {
-			new_savemon.setForm(form);
+			form.setForm(mapped);
 		}
+	} else if (species == GYARADOS_V8 && old.personality.form.id() == GYARADOS_RED_FORM_V7) {
+		form.setForm(GYARADOS_RED_FORM_V8);
 	}
-	if (species_v8 == GYARADOS_V8) {
-		if (savemon.getForm() == GYARADOS_RED_FORM_V7) {
-			new_savemon.setForm(GYARADOS_RED_FORM_V8);
-		}
-	}
-	new_savemon.ppups = savemon.ppups;
-	new_savemon.happiness = savemon.happiness;
-	new_savemon.pkrus = savemon.pkrus;
-	new_savemon.setCaughtTime(savemon.getCaughtTime());
-	uint8_t caught_ball_v8 = mapV7ItemToV8(savemon.getCaughtBall());
-	if (caught_ball_v8 == 0xFF) {
-		js_error << "Savemon ball " << std::hex << static_cast<int>(savemon.getCaughtBall()) << " not found in version 8 item list." << std::endl;
-		new_savemon.setCaughtBall(0); // NO_ITEM
-	} else {
-		if (savemon.getCaughtBall() != caught_ball_v8) {
-			js_info << "Savemon ball " << std::hex << static_cast<int>(savemon.getCaughtBall()) << " converted to " << std::hex << static_cast<int>(caught_ball_v8) << std::endl;
-		}
-		new_savemon.setCaughtBall(caught_ball_v8);
-	}
-	new_savemon.caughtlevel = savemon.caughtlevel;
-	uint8_t caught_location_v8 = mapV7LandmarkToV8(savemon.caughtlocation);
-	if (caught_location_v8 == 0xFF) {
-		js_error << "Savemon landmark " << std::hex << static_cast<int>(savemon.caughtlocation) << " not found in version 8 landmark list." << std::endl;
-		new_savemon.caughtlocation = 0; // SPECIAL_MAP
-	} else {
-		if (savemon.caughtlocation != caught_location_v8) {
-			js_info << "Savemon landmark " << std::hex << static_cast<int>(savemon.caughtlocation) << " converted to " << std::hex << static_cast<int>(caught_location_v8) << std::endl;
-		}
-		new_savemon.caughtlocation = caught_location_v8;
-	}
-	new_savemon.level = savemon.level;
-	std::memcpy(new_savemon.extra, savemon.extra, sizeof(savemon.extra));
-	std::memcpy(new_savemon.nickname, savemon.nickname, sizeof(savemon.nickname));
-	std::memcpy(new_savemon.ot, savemon.ot, sizeof(savemon.ot));
-	return new_savemon;
+
+	const auto item = mapV7ItemToV8(old.item);
+	const auto ball = mapV7ItemToV8(old.caughtdata & CAUGHT_BALL_MASK);
+	const auto location = mapV7LandmarkToV8(old.caughtlocation);
+	if (item == 0xff) js_error << "Unmapped held item " << std::hex << static_cast<int>(old.item) << std::endl;
+	if (ball == 0xff) js_error << "Unmapped caught ball " << std::hex << (old.caughtdata & CAUGHT_BALL_MASK) << std::endl;
+	if (location == 0xff) js_error << "Unmapped caught location " << std::hex << static_cast<int>(old.caughtlocation) << std::endl;
+	result.item = item == 0xff ? 0 : item;
+	result.caughtdata = (old.caughtdata & CAUGHT_TIME_MASK) | (ball == 0xff ? 0 : ball & CAUGHT_BALL_MASK);
+	result.caughtlocation = location == 0xff ? 0 : location;
+	return result;
+}
+} // namespace
+
+savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& mon, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
+	return convertStoredMon(mon, seen, caught);
 }
 
-breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& breedmon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons) {
-	breedmon_struct_v8 new_breedmon = {};
-	uint16_t species_v8 = mapV7PkmnToV8(breedmon.species);
-	if (species_v8 == INVALID_SPECIES) {
-		js_error << "Breedmon species " << std::hex << static_cast<int>(breedmon.species) << " not found in version 8 mon list." << std::endl;
-		return breedmon;
-	}
-	if (breedmon.species != species_v8) {
-		js_info << "Breedmon species " << std::hex << static_cast<int>(breedmon.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
-	}
-	new_breedmon.setExtSpecies(species_v8);
-	uint8_t item = mapV7ItemToV8(breedmon.item);
-	if (item == 0xFF) {
-		js_error << "Breedmon item " << std::hex << static_cast<int>(breedmon.item) << " not found in version 8 item list." << std::endl;
-		new_breedmon.item = 0; // NO_ITEM
-	}
-	else {
-		if (breedmon.item != item) {
-			js_info << "Breedmon item " << std::hex << static_cast<int>(breedmon.item) << " converted to " << std::hex << static_cast<int>(item) << std::endl;
-		}
-		new_breedmon.item = item;
-	}
-	std::memcpy(new_breedmon.moves, breedmon.moves, sizeof(breedmon.moves));
-	new_breedmon.id = breedmon.id;
-	std::memcpy(new_breedmon.exp, breedmon.exp, sizeof(breedmon.exp));
-	std::memcpy(new_breedmon.evs, breedmon.evs, sizeof(breedmon.evs));
-	std::memcpy(new_breedmon.dvs, breedmon.dvs, sizeof(breedmon.dvs));
-	new_breedmon.setShiny(breedmon.isShiny());
-	new_breedmon.setAbility(breedmon.getAbility());
-	new_breedmon.setNature(breedmon.getNature());
-	new_breedmon.setGender(breedmon.getGender());
-	new_breedmon.setEgg(breedmon.isEgg());
-	if (breedmon.getForm() == 0x00) {
-		new_breedmon.setForm(0x01);
-	} else {
-		new_breedmon.setForm(breedmon.getForm());
-	}
-	uint16_t extspecies_v8;
-	if (species_v8 == PIKACHU_V8) {
-		// for NUM_MOVES, scan for SURF_V7 and FLY_V7
-		for (int j = 0; j < NUM_MOVES; j++) {
-			uint8_t move = breedmon.moves[j];
-			if (move == SURF_V7) {
-				new_breedmon.setForm(PIKACHU_SURF_FORM_V7);
-				extspecies_v8 = mapV7SpeciesFormToV8Extspecies(breedmon.species, PIKACHU_SURF_FORM_V7);
-				break;
-			}
-			else if (move == FLY_V7) {
-				new_breedmon.setForm(PIKACHU_FLY_FORM_V7);
-				extspecies_v8 = mapV7SpeciesFormToV8Extspecies(breedmon.species, PIKACHU_FLY_FORM_V7);
-				break;
-			}
-		}
-	}
-	else {
-		extspecies_v8 = mapV7SpeciesFormToV8Extspecies(breedmon.species, breedmon.getForm());
-	}
-	if (extspecies_v8 != INVALID_SPECIES) {
-		seen_mons.push_back(extspecies_v8);
-		caught_mons.push_back(extspecies_v8);
-	}
-	if (species_v8 == MAGIKARP_V8) {
-		uint8_t form = mapV7MagikarpFormToV8(breedmon.getForm());
-		if (form == 0xFF) {
-			js_warning << "Magikarp form " << std::hex << static_cast<int>(breedmon.getForm()) << " not found in version 8 form list." << std::endl;
-		}
-		else {
-			new_breedmon.setForm(form);
-		}
-	}
-	if (species_v8 == GYARADOS_V8) {
-		if (breedmon.getForm() == GYARADOS_RED_FORM_V7) {
-			new_breedmon.setForm(GYARADOS_RED_FORM_V8);
-		}
-	}
-	memcpy(new_breedmon.pp, breedmon.pp, sizeof(breedmon.pp));
-	new_breedmon.happiness = breedmon.happiness;
-	new_breedmon.pkrus = breedmon.pkrus;
-	new_breedmon.setCaughtTime(breedmon.getCaughtTime());
-	uint8_t caught_ball_v8 = mapV7ItemToV8(breedmon.getCaughtBall());
-	if (caught_ball_v8 == 0xFF) {
-		js_error << "Breedmon ball " << std::hex << static_cast<int>(breedmon.getCaughtBall()) << " not found in version 8 item list." << std::endl;
-		new_breedmon.setCaughtBall(0); // NO_ITEM
-	}
-	else {
-		if (breedmon.getCaughtBall() != caught_ball_v8) {
-			js_info << "Breedmon ball " << std::hex << static_cast<int>(breedmon.getCaughtBall()) << " converted to " << std::hex << static_cast<int>(caught_ball_v8) << std::endl;
-		}
-		new_breedmon.setCaughtBall(caught_ball_v8);
-	}
-	new_breedmon.caughtlevel = breedmon.caughtlevel;
-	uint8_t caught_location_v8 = mapV7LandmarkToV8(breedmon.caughtlocation);
-	if (caught_location_v8 == 0xFF) {
-		js_error << "Breedmon landmark " << std::hex << static_cast<int>(breedmon.caughtlocation) << " not found in version 8 landmark list." << std::endl;
-		new_breedmon.caughtlocation = 0; // SPECIAL_MAP
-	}
-	else {
-		if (breedmon.caughtlocation != caught_location_v8) {
-			js_info << "Breedmon landmark " << std::hex << static_cast<int>(breedmon.caughtlocation) << " converted to " << std::hex << static_cast<int>(caught_location_v8) << std::endl;
-		}
-		new_breedmon.caughtlocation = caught_location_v8;
-	}
-	new_breedmon.level = breedmon.level;
-	return new_breedmon;
+breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& mon, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
+	return convertStoredMon(mon, seen, caught);
 }
 
 party_struct_v8 convertPartyV7toV8(const party_struct_v8& party, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons) {
@@ -1170,32 +845,28 @@ hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon, std::vector
 	if (hofmon.species != species_v8) {
 		js_info << "Hofmon species " << std::hex << static_cast<int>(hofmon.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
 	}
-	new_hofmon.setExtSpecies(species_v8);
+	new_hofmon.personality = hofmon.personality;
+	new_hofmon.personality.form.setSpeciesId(new_hofmon.species, species_v8);
 	new_hofmon.id = hofmon.id;
-	new_hofmon.setShiny(hofmon.isShiny());
-	new_hofmon.setAbility(hofmon.getAbility());
-	new_hofmon.setNature(hofmon.getNature());
-	new_hofmon.setGender(hofmon.getGender());
-	new_hofmon.setEgg(hofmon.isEgg());
-	new_hofmon.setForm(hofmon.getForm());
+	new_hofmon.personality.form.setForm(hofmon.personality.form.id());
 	// Can't do pikachu surf/fly here because we don't have the moves
-	uint16_t extspecies_v8 = mapV7SpeciesFormToV8Extspecies(hofmon.species, hofmon.getForm());
+	uint16_t extspecies_v8 = mapV7SpeciesFormToV8Extspecies(hofmon.species, hofmon.personality.form.id());
 	if (extspecies_v8 != INVALID_SPECIES) {
 		seen_mons.push_back(extspecies_v8);
 		caught_mons.push_back(extspecies_v8);
 	}
 	if (species_v8 == MAGIKARP_V8) {
-		uint8_t form = mapV7MagikarpFormToV8(hofmon.getForm());
+		uint8_t form = mapV7MagikarpFormToV8(hofmon.personality.form.id());
 		if (form == 0xFF) {
-			js_warning << "Magikarp form " << std::hex << static_cast<int>(hofmon.getForm()) << " not found in version 8 form list." << std::endl;
+			js_warning << "Magikarp form " << std::hex << static_cast<int>(hofmon.personality.form.id()) << " not found in version 8 form list." << std::endl;
 		}
 		else {
-			new_hofmon.setForm(form);
+			new_hofmon.personality.form.setForm(form);
 		}
 	}
 	if (species_v8 == GYARADOS_V8) {
-		if (hofmon.getForm() == GYARADOS_RED_FORM_V7) {
-			new_hofmon.setForm(GYARADOS_RED_FORM_V8);
+		if (hofmon.personality.form.id() == GYARADOS_RED_FORM_V7) {
+			new_hofmon.personality.form.setForm(GYARADOS_RED_FORM_V8);
 		}
 	}
 
@@ -1215,7 +886,8 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 	if (roam.species != species_v8) {
 		js_info << "Roam species " << std::hex << static_cast<int>(roam.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
 	}
-	new_roam.setExtSpecies(species_v8);
+	new_roam.personality = roam.personality;
+	new_roam.personality.form.setSpeciesId(new_roam.species, species_v8);
 	new_roam.level = roam.level;
 	std::tuple <uint8_t, uint8_t> map_v8 = mapv7toV8(roam.map_group, roam.map_number);
 	if (std::get<0>(map_v8) == 0 && std::get<1>(map_v8) == 0) {
@@ -1227,16 +899,11 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 	}
 	new_roam.hp = roam.hp;
 	memcpy(new_roam.dvs, roam.dvs, sizeof(roam.dvs));
-	new_roam.setShiny(roam.isShiny());
-	new_roam.setAbility(roam.getAbility());
-	new_roam.setNature(roam.getNature());
-	new_roam.setGender(roam.getGender());
-	new_roam.setEgg(roam.isEgg());
-	new_roam.setForm(roam.getForm());
-	if (roam.getForm() == 0x00) {
-		new_roam.setForm(0x01);
+	new_roam.personality.form.setForm(roam.personality.form.id());
+	if (roam.personality.form.id() == 0x00) {
+		new_roam.personality.form.setForm(0x01);
 	} else {
-		new_roam.setForm(roam.getForm());
+		new_roam.personality.form.setForm(roam.personality.form.id());
 	}
 
 	return new_roam;

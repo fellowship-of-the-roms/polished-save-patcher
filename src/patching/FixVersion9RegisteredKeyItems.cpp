@@ -4,8 +4,6 @@
 
 namespace fixVersion9RegisteredKeyItemsNamespace {
 	bool fixVersion9RegisteredKeyItems(SaveBinary& oldsave, SaveBinary& patchedsave) {
-		using namespace fixVersion9RegisteredKeyItemsNamespace;
-		
 		// copy the old save file to the new save file
 		patchedsave = oldsave;
 
@@ -15,9 +13,6 @@ namespace fixVersion9RegisteredKeyItemsNamespace {
 		// Load the version 9 sym file
 		SymbolDatabase sym9(version9_sym_data, version9_sym_len);
 
-		// get the checksum word from the save file
-		uint16_t save_checksum = patchedsave.getWord(SAVE_CHECKSUM_ABS_ADDRESS);
-
 		// verify the save version number
 		uint16_t saveVersion = oldsave.getWordBE(SAVE_VERSION_ABS_ADDRESS);
 		if (saveVersion != 0x09) {
@@ -25,25 +20,8 @@ namespace fixVersion9RegisteredKeyItemsNamespace {
 			return false;
 		}
 
-		// verify the checksum of the file matches the calculated checksum
-		// calculate the checksum from lookup symbol name "sGameData" to "sGameDataEnd"
-		uint16_t calculated_checksum = calculateSaveChecksum(patchedsave, sym9.getSRAMAddress("sGameData"), sym9.getSRAMAddress("sGameDataEnd"));
-		if (save_checksum != calculated_checksum) {
-			js_error << "sGameData: " << std::hex << sym9.getSRAMAddress("sGameData") << std::endl;
-			js_error << "sGameDataEnd: " << std::hex << sym9.getSRAMAddress("sGameDataEnd") << std::endl;
-			js_error << "Checksum mismatch! Expected: " << std::hex << calculated_checksum << ", got: " << save_checksum << std::endl;
-			return false;
-		}
-
-		// check the backup checksum word from the version 9 save file
-		uint16_t backup_checksum = patchedsave.getWord(SAVE_BACKUP_CHECKSUM_ABS_ADDRESS);
-		// verify the backup checksum of the version 9 file matches the calculated checksum
-		// calculate the checksum from lookup symbol name "sBackupGameData" to "sBackupGameDataEnd"
-		uint16_t calculated_backup_checksum = calculateSaveChecksum(patchedsave, sym9.getSRAMAddress("sBackupGameData"), sym9.getSRAMAddress("sBackupGameDataEnd"));
-		if (backup_checksum != calculated_backup_checksum) {
-			js_error << "Backup checksum mismatch! Expected: " << std::hex << calculated_backup_checksum << ", got: " << backup_checksum << std::endl;
-			return false;
-		}
+		const GameDataBlocks gameData(sym9);
+		if (!gameData.verify(patchedsave)) return false;
 
 		// fix wRegisteredItems...
 		js_info << "Fix wRegisteredItems..." << std::endl;
@@ -58,13 +36,7 @@ namespace fixVersion9RegisteredKeyItemsNamespace {
 
 		// write the new checksums to the version 9 save file
 		js_info << "Write new checksums..." << std::endl;
-		uint16_t new_checksum = calculateSaveChecksum(patchedsave, sym9.getSRAMAddress("sGameData"), sym9.getSRAMAddress("sGameDataEnd"));
-		patchedsave.setWord(SAVE_CHECKSUM_ABS_ADDRESS, new_checksum);
-
-		// write new backup checksums to the version 9 save file
-		js_info << "Write new backup checksums..." << std::endl;
-		uint16_t new_backup_checksum = calculateSaveChecksum(patchedsave, sym9.getSRAMAddress("sBackupGameData"), sym9.getSRAMAddress("sBackupGameDataEnd"));
-		patchedsave.setWord(SAVE_BACKUP_CHECKSUM_ABS_ADDRESS, new_backup_checksum);
+		gameData.writeChecksums(patchedsave);
 
 
 		// write the modified save file to the output file and print success message

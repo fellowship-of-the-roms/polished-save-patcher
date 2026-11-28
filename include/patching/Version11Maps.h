@@ -194,4 +194,8 @@ constexpr CenterWarp centerWarps[] = {
 	{36, 5, 1, 36, 4, 2, true}, // SnowtopPokeCenter1F: stairs removed; use entrance
 };
 
+struct MapId { uint8_t group, number; };
+constexpr MapId GOLDENROD_POKECOM_CENTER_1F{11, 24};
+constexpr MapId CHERRYGROVE_POKECENTER_1F{26, 6};
+
 } // namespace patchVersion10to11Namespace

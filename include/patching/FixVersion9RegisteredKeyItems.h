@@ -8,7 +8,7 @@
 #include "core/CommonPatchFunctions.h"
 
 namespace fixVersion9RegisteredKeyItemsNamespace {
-	using namespace fixVersion9RegisteredKeyItemsNamespace;
+	/// Clear invalid registered-item entries in a v9 save and update its checksums.
 	bool fixVersion9RegisteredKeyItems(SaveBinary& oldsave, SaveBinary& patchedsave);
 }
 #endif
