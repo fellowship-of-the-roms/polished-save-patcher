@@ -351,7 +351,27 @@ class Version11Tests(unittest.TestCase):
                 self.assertEqual(getflag(result, events, 745), beaten)
                 self.assertEqual(getflag(result, events, 2265), beaten)
 
-    def test_request_rebuild_preserves_stale_snapshot(self):
+    def test_reserved_events_and_their_neighbors(self):
+        events = saved("wEventFlags")
+        end = saved("wCurBox")
+        self.assertEqual(end - events, 288)
+        reserved = {1729, 1730, *range(1860, 1867), 2024, *range(2184, 2188), 2217, 2218, 2239}
+        # Puzzle, Eusine, and newly allocated events have their own conversion tests.
+        converted = {*range(606, 621), 2154, 2156, *range(2259, 2296)}
+        for pattern in (0x00, 0xff, 0x55, 0xaa):
+            data = self.base()
+            data[events:end] = bytes([pattern]) * (end - events)
+            data[events - 1] = data[end] = 0x5a
+            checksum_save(data)
+            output = self.patch(data)
+            for bit in range(8 * (end - events)):
+                if bit in reserved or bit in range(606, 610) or bit == 2260 or bit >= 2296:
+                    self.assertFalse(getflag(output, events, bit), bit)
+                elif bit not in converted:
+                    self.assertEqual(getflag(output, events, bit), getflag(data, events, bit), bit)
+            self.assertEqual((output[events - 1], output[end]), (0x5a, 0x5a))
+
+    def test_rebuild_and_retired_snapshot_storage(self):
         data = self.base()
         screen = saved("wScreenSave")
         scene_ptr = saved("wCurMapSceneScriptPointer")
@@ -360,11 +380,21 @@ class Version11Tests(unittest.TestCase):
                      slice(saved("wMapObjects"), saved("wVariableSprites")))
         for region in snapshots:
             data[region] = bytes([0xd5]) * (region.stop - region.start)
+        gates = saved("wSeagallopFerryGatesSceneID")
+        data[gates - 1:gates + 4] = b"\xad" * 5
         data[saved("wStatusFlags3")] &= ~2
         checksum_save(data)
         result = self.patch(data)
+        expected = bytearray(data)
+        # Check the exact changed bits in the player and all twelve NPC structs.
+        for name in ["wPlayerFlags"] + [f"wObject{i}Flags" for i in range(1, 13)]:
+            expected[saved(name) + 1] &= 0x7f
+        tail = saved("wMapObjectsEnd")
+        self.assertEqual(saved("wObjectMasks") - tail, 21)
+        expected[tail:tail + 21] = bytes(21)
         for region in snapshots:
-            self.assertEqual(result[region], data[region])
+            self.assertEqual(result[region], expected[region])
+        self.assertEqual(result[gates - 1:gates + 4], b"\xad\x00\x00\x00\xad")
         self.assertTrue(result[saved("wStatusFlags3")] & 2)
 
     def test_map_translation_all_changed_pairs_and_sentinels(self):

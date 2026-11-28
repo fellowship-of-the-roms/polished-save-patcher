@@ -20,20 +20,29 @@ constexpr unsigned DEX_INSERT_BIT = 0x140 - 1; // new Orange Arbok, indexes are 
 constexpr unsigned OLD_DEX_BITS = 0x189;
 constexpr unsigned SPAWN_INSERT_BIT = 15;
 constexpr unsigned OLD_SPAWN_BITS = 34;
-constexpr unsigned FIRST_NEW_EVENT = 2259;
-constexpr unsigned LAST_NEW_EVENT = 2295;
 constexpr unsigned BEAT_ELITE_FOUR = 73, DECO_ABRA_DOLL = 589;
 constexpr unsigned FOUGHT_HO_OH = 671, FOUGHT_SUICUNE = 717, GOT_RAINBOW_WING = 718;
 constexpr unsigned TOWER_EUSINE_HIDDEN = 2154, HOUSE_EUSINE_HIDDEN = 2156;
 constexpr unsigned EUSINE_LEFT = 2291, EUSINE_ENCOUNTER = 2292, EUSINE_FAREWELL = 2293;
-constexpr unsigned FIRST_SWITCH_EVENT = 606;
-constexpr unsigned LAST_SWITCH_EVENT = 620;
 constexpr unsigned EMERGENCY_SWITCH_EVENT = 609;
 constexpr unsigned EMERGENCY_DOOR_EVENT = 620;
 constexpr unsigned BETA_IN_NAVEL_ROCK_EVENT = 2259;
 constexpr unsigned CINNABAR_LAB_BETA_EVENT = 2261;
 constexpr unsigned BEAT_CHUCK = 745, BOULDERS_IN_CIANWOOD_GYM = 2265;
 constexpr unsigned FIREBREATHER_ASHES_EVENT = 2270;
+
+// Inclusive ranges retaining their v10 event IDs. Each comment identifies
+// the gap following that range in constants/event_flags.asm.
+constexpr std::pair<unsigned, unsigned> retainedEventRanges[] = {
+	{0, 605},      // Underground switches and doors (converted below)
+	{621, 1728},   // Copycat 1–2
+	{1731, 1859},  // Fairy books
+	{1867, 2023},  // Route 5/6 Underground Path blocker
+	{2025, 2183},  // Gym Leader rematches 4–6 and Copycat 3
+	{2188, 2216},  // Route 10 cut trees 3–4
+	{2219, 2238},  // Vermilion cut tree
+	{2240, 2258},  // End of the assigned v10 events
+};
 
 constexpr uint8_t SAVE_CHECK_VALUE_1 = 97;
 constexpr uint8_t SAVE_CHECK_VALUE_1_OLD = 99;
@@ -217,10 +226,13 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	save11.setByte(map("wDigMapNumber"), center->outsideNumber);
 	save11.setByte(map("wDigWarpNumber"), center->outsideWarp);
 
-	// Existing named events retain their numeric IDs (including Dick -> Cyd).
-	// Newly allocated events must not inherit unused bits from an old save.
 	const auto events = player("wEventFlags");
-	for (unsigned bit = FIRST_NEW_EVENT; bit <= LAST_NEW_EVENT; ++bit) clearFlagBit(it11, events, bit);
+	clearDataBlock(it11, events, player("wCurBox") - events);
+	for (const auto& [first, last] : retainedEventRanges) {
+		for (unsigned bit = first; bit <= last; ++bit) {
+			if (isFlagBitSet(it10, events, bit)) setFlagBit(it11, events, bit);
+		}
+	}
 	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
 	writeFlagBit(it11, events, BOULDERS_IN_CIANWOOD_GYM, isFlagBitSet(it10, events, BEAT_CHUCK));
 	// Old tower visibility cannot distinguish a farewell from a missed encounter.
@@ -243,7 +255,6 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	setFlagBit(it11, events, FIREBREATHER_ASHES_EVENT);
 	// The new avatar's time-travel double is never visible for an old avatar.
 	setFlagBit(it11, events, CINNABAR_LAB_BETA_EVENT);
-	for (unsigned bit = FIRST_SWITCH_EVENT; bit <= LAST_SWITCH_EVENT; ++bit) clearFlagBit(it11, events, bit);
 	writeFlagBit(it11, events, EMERGENCY_DOOR_EVENT, isFlagBitSet(it10, events, EMERGENCY_SWITCH_EVENT));
 	// The old switch-position byte is now follower synchronization state.
 	save11.setByte(player("wFollowInSync"), 0);
@@ -274,9 +285,18 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 		save11.setByte(address, save11.getByte(address) & ~0x20); // NO_TEXT_PAUSE_F
 	}
 
-	// The player is upstairs, outside both transports. No arrival is pending.
-	save11.setByte(player("wSeagallopFerryGatesSceneID"), 0);
-	save11.setByte(player("wCableCarGatesSceneID"), 0);
+	// The first two former ferry slots are idle transport scenes upstairs.
+	// The third slot, formerly Vermilion's ferry scene, is now unused.
+	const auto ferryScenes = player("wSeagallopFerryGatesSceneID");
+	clearDataBlock(it11, ferryScenes, player("wShamoutiHotelRestaurantSceneID") - ferryScenes);
+	// Packing the 21 map objects leaves a contiguous tail before the masks.
+	const auto objectsEnd = player("wMapObjectsEnd");
+	clearDataBlock(it11, objectsEnd, player("wObjectMasks") - objectsEnd);
+	// OBJECT_FLAGS2 bit 7 is now reserved on the player and every NPC.
+	const auto objectLength = player("wPlayerStructEnd") - player("wPlayerStruct");
+	for (auto flags2 = player("wPlayerFlags") + 1; flags2 < player("wObjectStructsEnd"); flags2 += objectLength) {
+		clearFlagBit(it11, flags2, 7);
+	}
 	// Continue rebuilds the object snapshot. These two persistent fields select
 	// indoor walking and the normal upstairs scene after the rebuild.
 	save11.setByte(player("wPlayerState"), 0);
