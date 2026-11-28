@@ -131,7 +131,6 @@ constexpr MapChange mapChanges[] = {
 	{19, 7, 19, 6}, // NAVEL_ROCK_ROOF
 	{20, 6, 27, 9}, // YELLOW_FOREST_GATE
 	{20, 7, 27, 10}, // YELLOW_FOREST
-	{21, 3, 21, 2}, // ROUTE_16_SOUTH -> ROUTE_16_EAST
 	{23, 2, 16, 1}, // ROUTE_22
 	{23, 3, 23, 2}, // VIRIDIAN_CITY
 	{23, 4, 23, 3}, // VIRIDIAN_GYM

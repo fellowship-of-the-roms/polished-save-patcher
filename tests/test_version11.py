@@ -292,6 +292,7 @@ class Version11Tests(unittest.TestCase):
         for bit in range(2259, 2304):
             setflag(data, events, bit)
         setflag(data, events, 1070)  # old Firebreather Dick, now Cyd
+        setflag(data, events, 745, False)  # Chuck is still training
         for start, end in (("wOvercastRandomDay", "wCandyAmounts"), ("wPaletteSwapAddress", "wTimeOfDayPalFlags")):
             data[saved(start):saved(end)] = b"\xa5" * (saved(end) - saved(start))
         data[saved("wFollowInSync")] = 0xf3
@@ -314,6 +315,18 @@ class Version11Tests(unittest.TestCase):
         self.assertEqual(set(result[saved("wOvercastRandomDay") + 1:saved("wCandyAmounts")]), {0})
         self.assertEqual(result[saved("wCandyAmounts"):saved("wWingAmounts")], data[saved("wCandyAmounts"):saved("wWingAmounts")])
 
+    def test_cianwood_waterfall_follows_chuck_victory(self):
+        events = saved("wEventFlags")
+        for beaten in (False, True):
+            for old_unused_bit in (False, True):
+                data = self.base()
+                setflag(data, events, 745, beaten)
+                setflag(data, events, 2265, old_unused_bit)
+                checksum_save(data)
+                result = self.patch(data)
+                self.assertEqual(getflag(result, events, 745), beaten)
+                self.assertEqual(getflag(result, events, 2265), beaten)
+
     def test_request_rebuild_preserves_stale_snapshot(self):
         data = self.base()
         screen = saved("wScreenSave")
@@ -335,6 +348,8 @@ class Version11Tests(unittest.TestCase):
         header = (ROOT / "include/patching/Version11Maps.h").read_text().split("struct CenterWarp")[0]
         changes = [tuple(map(int, row)) for row in re.findall(r"\{(\d+), (\d+), (\d+), (\d+)\}", header)]
         changes += [(0, 0, 0, 0), (255, 255, 255, 255), (1, 1, 1, 1)]
+        # Upstream #1403 renamed Route 16 South to Route 17 North in place.
+        changes.append((21, 3, 21, 3))
         names = ("wLastSpawnMapGroup", "wYanmaMapGroup", "wDunsparceMapGroup",
                  "wRoamMon1MapGroup", "wRoamMon2MapGroup", "wRoamMon3MapGroup")
         for index in range(0, len(changes), len(names)):

@@ -32,6 +32,7 @@ constexpr unsigned EMERGENCY_SWITCH_EVENT = 609;
 constexpr unsigned EMERGENCY_DOOR_EVENT = 620;
 constexpr unsigned BETA_IN_NAVEL_ROCK_EVENT = 2259;
 constexpr unsigned CINNABAR_LAB_BETA_EVENT = 2261;
+constexpr unsigned BEAT_CHUCK = 745, BOULDERS_IN_CIANWOOD_GYM = 2265;
 constexpr unsigned FIREBREATHER_ASHES_EVENT = 2270;
 
 void clear(SaveBinary& save, uint32_t start, uint32_t end) {
@@ -214,6 +215,8 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	// Newly allocated events must not inherit unused bits from an old save.
 	const auto events = player("wEventFlags");
 	for (unsigned bit = FIRST_NEW_EVENT; bit <= LAST_NEW_EVENT; ++bit) flag(save11, events, bit, false);
+	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
+	flag(save11, events, BOULDERS_IN_CIANWOOD_GYM, flag(save10, events, BEAT_CHUCK));
 	// Old tower visibility cannot distinguish a farewell from a missed encounter.
 	const auto caught = save10.getByte(player("wPlayerCaught"));
 	const bool suicune = flag(save10, events, FOUGHT_SUICUNE);
