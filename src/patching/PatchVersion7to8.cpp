@@ -1,4 +1,5 @@
 #include "patching/PatchVersion7to8.h"
+#include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabase.h"
 #include "core/Logging.h"
@@ -117,6 +118,15 @@ void Migration::migrateRecordsAndOptions() {
 	// copy from [sLinkBattleResults, sLinkBattleStatsEnd)
 	js_info << "Copying from [sLinkBattleResults, sLinkBattleStatsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sLinkBattleResults"), sym8.getSRAMAddress("sLinkBattleResults"), sym7.getSRAMAddress("sLinkBattleStatsEnd") - sym7.getSRAMAddress("sLinkBattleResults"));
+	// v8 moved the trainer ID from after the name to before it. Battle totals
+	// and each opponent's win/loss/draw counts retain their relative positions.
+	const auto first = sym7.getSRAMAddress("sLinkBattleRecord1Name");
+	const auto id = sym7.getSRAMAddress("sLinkBattleRecord1ID");
+	const auto stride = sym7.getSRAMAddress("sLinkBattleRecord2Name") - first;
+	for (unsigned offset = 0; first + offset < sym7.getSRAMAddress("sLinkBattleStatsEnd"); offset += stride) {
+		copyDataBlock(sd, first + offset, sym8.getSRAMAddress("sLinkBattleRecord1Name") + offset, id - first);
+		copyDataBlock(sd, id + offset, sym8.getSRAMAddress("sLinkBattleRecord1ID") + offset, sizeof(uint16_t));
+	}
 
 	// copy from [sBattleTowerChallengeState, sBT_OTMonParty3 + BATTLETOWER_PARTYDATA_SIZE]
 	js_info << "Copying from [sBattleTowerChallengeState, sBT_OTMonParty3 + BATTLETOWER_PARTYDATA_SIZE]" << std::endl;
@@ -618,6 +628,8 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	migration.migratePartyAndDayCare();
 	migration.migrateHallOfFame();
 	migration.patchDex();
+	saved_text::repairV7TrendyPhrase(save8, migration.sym8);
+	saved_text::repairV7Stars(save8, migration.sym8);
 	migration.finish();
 	js_info << "Successfully patched to 3.0.0 save version 8!" << std::endl;
 	return true;
@@ -881,17 +893,21 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 }
 
 mailmsg_struct_v8 convertMailmsgV7toV8(const mailmsg_struct_v8& mailmsg) {
-	mailmsg_struct_v8 new_mailmsg = {};
-	for (int i = 0; i < sizeof(mailmsg.message); i++) {
-		new_mailmsg.message[i] = mapV7CharToV8(mailmsg.message[i]);
+	auto new_mailmsg = mailmsg;
+	// Keep the original one-byte conversion for the whole fixed-size mail record.
+	std::transform(std::begin(mailmsg.message), std::end(mailmsg.message), new_mailmsg.message, mapV7CharToV8);
+	constexpr uint8_t V7_THING = 0x4c, V8_TH = 0x0d, V8_ING = 0x3f;
+	size_t dest = 0;
+	for (const auto byte : mailmsg.message) {
+		if (dest == sizeof(new_mailmsg.message)) break;
+		if (byte == V7_THING) {
+			new_mailmsg.message[dest++] = V8_TH;
+			if (dest < sizeof(new_mailmsg.message)) new_mailmsg.message[dest++] = V8_ING;
+		} else {
+			new_mailmsg.message[dest++] = mapV7CharToV8(byte);
+		}
+		if (byte == 0x53 || byte == 0x5a) break; // v7 @ or <DONE>
 	}
-	new_mailmsg.message_end = mailmsg.message_end;
-	memcpy(new_mailmsg.author, mailmsg.author, sizeof(mailmsg.author));
-	new_mailmsg.nationality = mailmsg.nationality;
-	new_mailmsg.author_id = mailmsg.author_id;
-	new_mailmsg.species = mailmsg.species;
-	new_mailmsg.type = mailmsg.type;
-
 	return new_mailmsg;
 }
 

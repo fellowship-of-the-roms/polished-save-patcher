@@ -1623,7 +1623,8 @@ uint8_t mapV7CharToV8(uint8_t v7) {
 		{0xfc, 0xfa},  // "┐"
 		{0xfd, 0xfc},  // "┃"
 		{0xfe, 0xfd},  // "└"
-		// don't care about most of the ngrams
+		// The other letter groups keep their codes, except "thing" which expands in mail.
+		{0x4d, 0x4c},  // "attle"
 		{0x4e, 0x4d},  // "#"
 		{0x4f, 0x4e},  // "#mon"
 		{0x50, 0x4f},  // "<PLAYER>"
