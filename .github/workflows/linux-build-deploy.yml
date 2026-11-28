@@ -158,24 +158,15 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: write
+    concurrency:
+      group: rolling-prerelease
+      cancel-in-progress: false
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-
-      - name: Delete old release (if exists)
-        id: delete_release
-        uses: cb80/delrel@latest
-        with:
-          tag: ${{ env.PRE_RELEASE_TAG }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Force push the tag to current commit
-        run: |
-          git tag -f ${{ env.PRE_RELEASE_TAG }}
-          git push origin -f ${{ env.PRE_RELEASE_TAG }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -183,25 +174,35 @@ jobs:
           name: build
           path: .
 
-      - name: Create new rolling prerelease
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.PRE_RELEASE_TAG }}
-          name: ${{ env.PRE_RELEASE_NAME }}
-          prerelease: true
-          body: |
-            ## Rolling Prerelease (${{ env.PRE_RELEASE_NAME }})
-            **Commit:** ${{ github.sha }}  
-            **Date:** ${{ github.event.head_commit.timestamp }}
+      - name: Publish rolling prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_DATE: ${{ github.event.head_commit.timestamp }}
+        run: |
+          main_sha=$(gh api 'repos/{owner}/{repo}/git/ref/heads/main' --jq .object.sha)
+          if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
+            echo "A newer main commit superseded this build."
+            exit 0
+          fi
 
-            **Artifacts:**
-            - **build.zip** — compiled project for running locally with `python -m http.server`
-            - **Souce Code** (zip/tar.gz) - source code for the project
+          published_tags=$(gh api --paginate 'repos/{owner}/{repo}/releases' --jq '.[] | select(.draft == false) | .tag_name')
+          git push --force origin "$GITHUB_SHA:refs/tags/$PRE_RELEASE_TAG"
 
-      - name: Upload build.zip
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.PRE_RELEASE_TAG }}
-          files: |
-            build.zip
+          notes="$RUNNER_TEMP/rolling-prerelease.md"
+          cat > "$notes" <<EOF
+          ## Rolling Prerelease ($PRE_RELEASE_NAME)
+          **Commit:** $GITHUB_SHA
+          **Date:** $COMMIT_DATE
+
+          **Artifacts**
+          - **build.zip** — compiled project for running locally with \`python -m http.server\`
+          - **Source code** (zip/tar.gz) — source code for the project
+          EOF
+          metadata=(--title "$PRE_RELEASE_NAME" --prerelease --latest=false --notes-file "$notes")
+          if grep -Fxq -- "$PRE_RELEASE_TAG" <<< "$published_tags"; then
+            gh release edit "$PRE_RELEASE_TAG" "${metadata[@]}"
+          else
+            gh release create "$PRE_RELEASE_TAG" --verify-tag "${metadata[@]}"
+          fi
+          gh release upload "$PRE_RELEASE_TAG" build.zip --clobber
