@@ -19,7 +19,7 @@
 				<span>View Source</span>
 			</a>
 			<label class="switch">
-				<input type="checkbox" id="advancedToggle" onclick="toggleAdvancedMode()">
+				<input type="checkbox" id="advancedToggle" aria-label="Advanced Mode" autocomplete="off" onclick="toggleAdvancedMode()">
 				<span class="slider"></span>
 			</label>
 			<span style="color: #ff6e6e; font-weight: bold; margin-left: 10px;">Advanced Mode</span>
@@ -79,9 +79,9 @@
 						<td style="padding: 10px; border: 1px solid #555;">10</td>
 						<td style="padding: 10px; border: 1px solid #555;">3.2.0–3.2.3</td>
 					</tr>
-					<tr>
+					<tr id="testingVersionRow" hidden>
 						<td style="padding: 10px; border: 1px solid #555;">11</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.3.0</td>
+						<td style="padding: 10px; border: 1px solid #555;">3.3.0 (testing only)</td>
 					</tr>
 				</tbody>
 			</table>
@@ -94,9 +94,15 @@
 		<div id="currentVersion"></div>
 
 		<div id="advancedDisclaimer">
-			⚠️ WARNING: You are in advanced mode. These special patches are only for one-off fixes
-			and <em>should not be used unless a developer instructs you to do so!</em>
+			Use the advanced patches only when a developer asks you to.
 		</div>
+		<form id="developerForm" hidden>
+			<label for="developerCode">Developer code</label>
+			<input id="developerCode" type="password" autocomplete="off" spellcheck="false" required>
+			<button type="submit">Unlock</button>
+			<span id="codeFeedback" role="status"></span>
+		</form>
+		<p id="testingWarning" class="warning" role="status" hidden><strong>v3.3.0 is for testing only.</strong> Keep a separate copy of your original save. When v3.3.0 is officially released, patch that original again so your save gets any fixes found during testing.</p>
 		<select id="targetVersion" title="Select the version to patch your save file to." disabled></select>
 
 		<button onclick="patchSave()" id="patchButton" disabled>Patch Save</button>
@@ -123,6 +129,9 @@
 		let patchedBlobUrl = null;
 		let logMessages = [];
 		let currentSaveVersion = 0;
+		let testingUnlocked = false;
+		const testingPatch = { targetVersion: "11", devType: 0, text: "Version 11 (3.3.0, testing only)" };
+		const testingCodeHash = "5ecd78ae394ce853b65ab1f2dfc016ae08a79582af80ce97b70b8f7a9b65f0fc";
 		let originalFileExtension = '.sav';  // default value in case extraction fails
 
 		// ----- PATCH OPTIONS CONFIGURATION -----
@@ -130,19 +139,16 @@
 		// The "advanced" flag indicates that the option should only be visible in advanced mode.
 		const PATCH_OPTIONS = {
 			7: [
-				{ targetVersion: "11", devType: 0, text: "Version 11 (3.3.0)" },
 				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
 				{ targetVersion: "9", devType: 0, text: "Version 9 (3.1.0)" },
 				{ targetVersion: "8", devType: 0, text: "Version 8 (3.0.0)" }
 			],
 			8: [
-				{ targetVersion: "11", devType: 0, text: "Version 11 (3.3.0)" },
 				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
 				{ targetVersion: "9", devType: 0, text: "Version 9 (3.1.0)" },
 				{ targetVersion: "8", devType: 1, text: "fixVersion8NoForm (ADVANCED)", advanced: true }
 			],
 			9: [
-				{ targetVersion: "11", devType: 0, text: "Version 11 (3.3.0)" },
 				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
 				{ targetVersion: "9", devType: 2, text: "fixVersion9RegisteredKeyItems (ADVANCED)", advanced: true },
 				{ targetVersion: "9", devType: 3, text: "fixVersion9PCWarpID (ADVANCED)", advanced: true },
@@ -150,9 +156,7 @@
 				{ targetVersion: "9", devType: 5, text: "fixVersion9RoamMap (ADVANCED)", advanced: true },
 				{ targetVersion: "9", devType: 6, text: "fixVersion9MagikarpPlainForm (ADVANCED)", advanced: true }
 			],
-			10: [
-				{ targetVersion: "11", devType: 0, text: "Version 11 (3.3.0)" }
-			]
+			10: []
 		};
 
 		// Helper to create an <option> element from a patch option configuration.
@@ -164,40 +168,61 @@
 			return option;
 		}
 
-		// Update the target version dropdown based on the current save version and advanced mode setting.
-		function updateTargetVersionOptions(saveVersion) {
-			const targetSelect = document.getElementById('targetVersion');
-			targetSelect.innerHTML = '';
-			let validPatches = PATCH_OPTIONS[saveVersion] || [];
-			let addedAny = false;
-			validPatches.forEach(optionData => {
-				// If this option is marked as advanced but advanced mode is off, skip it.
-				if (optionData.advanced && !document.getElementById('advancedToggle').checked) {
-					return;
-				}
-				targetSelect.appendChild(createOption(optionData));
-				addedAny = true;
-			});
-			if (!addedAny) {
-				const noOption = document.createElement('option');
-				noOption.textContent = saveVersion === 11 ? "Already compatible with 3.3.0" : "No valid patch targets";
-				targetSelect.appendChild(noOption);
-				targetSelect.disabled = true;
-			} else {
-				targetSelect.disabled = false;
-				targetSelect.selectedIndex = 0;
-			}
-			document.getElementById('patchButton').disabled = !addedAny;
+		function availablePatches(saveVersion) {
+			const released = PATCH_OPTIONS[saveVersion];
+			if (!released) return [];
+			const advanced = document.getElementById('advancedToggle').checked;
+			const options = released.filter(option => advanced || !option.advanced);
+			if (advanced && testingUnlocked) options.unshift(testingPatch);
+			return options;
 		}
 
-		// Toggle advanced mode UI and update patch options accordingly.
-		function toggleAdvancedMode() {
-			const advancedOn = document.getElementById('advancedToggle').checked;
-			document.getElementById('advancedDisclaimer').style.display = advancedOn ? 'block' : 'none';
-			if (currentSaveVersion !== 0) {
-				updateTargetVersionOptions(currentSaveVersion);
+		function updateTargetVersionOptions(saveVersion) {
+			const targetSelect = document.getElementById('targetVersion');
+			targetSelect.replaceChildren();
+			const patches = availablePatches(saveVersion);
+			for (const patch of patches) targetSelect.appendChild(createOption(patch));
+			if (saveVersion && !patches.length) {
+				const message = document.createElement('option');
+				message.textContent = saveVersion === 10 ? 'Already on the latest released save version'
+					: saveVersion === 11 && testingUnlocked ? 'Already compatible with 3.3.0' : 'No available patch targets';
+				targetSelect.appendChild(message);
 			}
+			targetSelect.disabled = !patches.length;
+			document.getElementById('patchButton').disabled = !patches.length;
 		}
+
+		function toggleAdvancedMode() {
+			const advanced = document.getElementById('advancedToggle').checked;
+			if (!advanced) testingUnlocked = false;
+			document.getElementById('advancedDisclaimer').style.display = advanced ? 'block' : 'none';
+			document.getElementById('developerForm').hidden = !advanced || testingUnlocked;
+			document.getElementById('developerCode').value = '';
+			document.getElementById('codeFeedback').textContent = '';
+			document.getElementById('testingWarning').hidden = !testingUnlocked;
+			document.getElementById('testingVersionRow').hidden = !testingUnlocked;
+			updateTargetVersionOptions(currentSaveVersion);
+		}
+
+		document.getElementById('developerForm').addEventListener('submit', async event => {
+			event.preventDefault();
+			const input = document.getElementById('developerCode');
+			const feedback = document.getElementById('codeFeedback');
+			const code = input.value.trim().toUpperCase();
+			if (!window.crypto?.subtle) {
+				feedback.textContent = 'Open the patcher over HTTPS or on localhost to use a developer code.';
+				return;
+			}
+			const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+			if (!document.getElementById('advancedToggle').checked || input.value.trim().toUpperCase() !== code) return;
+			const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+			if (hash !== testingCodeHash) {
+				feedback.textContent = 'Unrecognized developer code.';
+				return;
+			}
+			testingUnlocked = true;
+			toggleAdvancedMode();
+		});
 
 		// ----- LOGGING AND INDICATOR HELPERS -----
 		function logMessage(message, type = 'info') {
@@ -259,10 +284,13 @@
 				return;
 			}
 
+			currentSaveVersion = 0;
+			updateTargetVersionOptions(currentSaveVersion);
 			const reader = new FileReader();
 			logMessage('Loading save file...');
 			updateIndicator('Loading save file...', 'info');
 			reader.onload = function (event) {
+				if (document.getElementById('oldSave').files[0] !== oldSaveFile) return;
 				const data = new Uint8Array(event.target.result);
 				if (typeof FS === 'undefined') {
 					logMessage('File system not initialized.', 'error');
@@ -280,7 +308,7 @@
 							8: '3.0.0',
 							9: '3.1.0',
 							10: '3.2.0–3.2.3',
-							11: '3.3.0'
+							11: testingUnlocked ? '3.3.0' : ''
 						};
 						const canonicalName = versionMap[saveVersion];
 						const versionDisplay = canonicalName
@@ -316,6 +344,12 @@
 				return;
 			}
 
+			const targetSelect = document.getElementById('targetVersion');
+			const selected = targetSelect.selectedOptions[0];
+			const patch = availablePatches(currentSaveVersion).find(option =>
+				option.targetVersion === selected?.value && option.devType === Number(selected.dataset.devtype));
+			if (!patch) return;
+
 			const patchButton = document.getElementById('patchButton');
 			const manualDownloadButton = document.getElementById('manualDownloadButton');
 
@@ -332,15 +366,14 @@
 				FS.unlink(newSavePath);
 			}
 
-			const targetSelect = document.getElementById('targetVersion');
-			const selectedOption = targetSelect.options[targetSelect.selectedIndex];
-			const targetVersion = parseInt(selectedOption.value, 10) || 0;
-			const devType = parseInt(selectedOption.getAttribute('data-devtype'), 10) || 0;
-
 			setTimeout(function () {
 				try {
+					if (patch === testingPatch) {
+						if (!testingUnlocked) return;
+						logMessage(document.getElementById('testingWarning').textContent, 'warning');
+					}
 					logMessage('Patching save file...');
-					const result = Module.patch_save_js(oldSavePath, newSavePath, targetVersion, devType);
+					const result = Module.patch_save_js(oldSavePath, newSavePath, Number(patch.targetVersion), patch.devType);
 					if (result.success) {
 						const patchedData = FS.readFile(newSavePath, { encoding: 'binary', flags: 'r' });
 						if (patchedData) {
@@ -368,7 +401,7 @@
 					updateIndicator('An error occurred during patching.', 'error');
 					logMessage('Error during patching: ' + e.message, 'error');
 				} finally {
-					patchButton.disabled = false;
+					patchButton.disabled = targetSelect.disabled;
 					document.body.style.cursor = 'default';
 				}
 			}, 0);
@@ -399,6 +432,9 @@
 			const oldSaveInput = document.getElementById('oldSave');
 			const dropZone = document.getElementById('dropZone');
 			oldSaveInput.value = '';
+			currentSaveVersion = 0;
+			document.getElementById('advancedToggle').checked = false;
+			toggleAdvancedMode();
 			dropZone.querySelector('p').textContent = 'Drag and drop your save file here, or click to select.';
 			document.getElementById('fileDetails').innerHTML = '';
 			document.getElementById('output').textContent = '';

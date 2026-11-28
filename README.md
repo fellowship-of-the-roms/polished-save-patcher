@@ -8,7 +8,7 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 | 8            | 3.0.0          |
 | 9            | 3.1.x          |
 | 10           | 3.2.0–3.2.3    |
-| 11           | 3.3.0          |
+| 11           | 3.3.0 (testing only) |
 
 ## Features
 
@@ -16,7 +16,7 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 - Outputs detailed logs for troubleshooting.
 - Migrates version 10 saves to Polished Crystal 3.3.0 (save version 11), including Arbok forms, Pokédex entries, Fly destinations, map references, and event state.
 
-The browser and CLI default to version 11. The [v3.3.0 save audit](docs/v3.3.0-save-audit.md) records the exact upstream revisions, changes, migration behavior, and validation. Development builds that changed the save layout while still claiming version 10 are not distinguishable from released version 10 saves; use a save last written by a released 3.2.x ROM.
+The browser offers released targets through version 10 by default. Version 11 is available to web testers with a developer code. Keep the original save and patch it again at the official v3.3.0 release to pick up any migration fixes. The CLI defaults to version 11. The [v3.3.0 save audit](docs/v3.3.0-save-audit.md) records the exact upstream revisions, changes, migration behavior, and validation. Development builds that changed the save layout while still claiming version 10 are not distinguishable from released version 10 saves; use a save last written by a released 3.2.x ROM.
 
 ## Architecture Overview
 

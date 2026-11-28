@@ -204,6 +204,32 @@ pre {
 	margin: 10px 0;
 }
 
+#developerForm:not([hidden]) {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 12px 0;
+}
+
+#developerCode {
+	padding: 8px;
+	color: inherit;
+	background: #2e2e2e;
+	border: 1px solid #777;
+	border-radius: 4px;
+}
+
+#developerForm button {
+	width: auto;
+	margin: 0;
+	padding: 8px 16px;
+}
+
+#testingWarning {
+	line-height: 1.5;
+}
+
 .switch {
 	position: relative;
 	display: inline-block;
