@@ -30,7 +30,7 @@ struct Migration {
 	void patchEvents();
 	void patchMapAndPokemon();
 	void prepareContinue();
-	void finish();
+	bool finish();
 };
 
 /// Translate key item IDs into the expanded v9 pocket.
@@ -108,9 +108,9 @@ void Migration::prepareContinue() {
 }
 
 /// Mirror the converted game data and sign the v9 save.
-void Migration::finish() {
+bool Migration::finish() {
 	clearPaddingV8V9(sd);
-	GameDataBlocks(sym9).finish(target, 9);
+	return sym8.valid() && GameDataBlocks(sym9).finish(target, 9);
 }
 
 /// Copy only assigned event ranges before applying version-specific changes.
@@ -150,7 +150,7 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	migration.prepareContinue();
 	saved_text::repairV7TrendyPhrase(save9, migration.sym9);
 	saved_text::repairV7Stars(save9, migration.sym9);
-	migration.finish();
+	if (!migration.finish()) return false;
 	js_info << "Successfully patched to 3.1.0 save version 9!" << std::endl;
 	return true;
 }

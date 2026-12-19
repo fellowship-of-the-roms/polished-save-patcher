@@ -1,234 +1,79 @@
-// include "SymbolDatabase.h"
 #include "core/SymbolDatabase.h"
 #include "core/PatcherConstants.h"
 #include "core/Logging.h"
-#include <iostream>
-#include <regex>
+#include <charconv>
 #include <sstream>
 
-static
-std::string bytes_to_string(const unsigned char* data, std::size_t len) {
-    if (!data || len == 0) return std::string();
-    return std::string(reinterpret_cast<const char*>(data), len);
-}
-
-void SymbolDatabase::processSymbolString(const std::string& data) {
-	std::istringstream decompressedStream(data);
+SymbolDatabase::SymbolDatabase(const unsigned char* buffer, std::size_t length) {
+	// filter_sym.py retains lines of the form "01:d000 Label".
+	std::istringstream input(std::string(reinterpret_cast<const char*>(buffer), length));
 	std::string line;
-	std::regex symbolRegex(R"((\w{2}):(\w{4})\s([A-Za-z0-9_.]+))");
-	std::smatch match;
-
-	while (std::getline(decompressedStream, line)) {
-		if (!line.empty() && line.back() == '\r') {
-			line.pop_back();
+	while (std::getline(input, line)) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (line.size() < 9 || line[2] != ':' || line[7] != ' ') continue;
+		const char* start = line.data();
+		Symbol value{};
+		auto bank = std::from_chars(start, start + 2, value.bank, 16);
+		auto address = std::from_chars(start + 3, start + 7, value.address, 16);
+		if (bank.ec == std::errc{} && bank.ptr == start + 2 &&
+		    address.ec == std::errc{} && address.ptr == start + 7) {
+			symbols.emplace(line.substr(8), value);
 		}
-		if (!std::regex_match(line, match, symbolRegex)) {
-			continue;
-		}
-
-		Symbol symbol;
-		symbol.bank = std::stoi(match[1].str(), nullptr, 16);
-		symbol.address = std::stoi(match[2].str(), nullptr, 16);
-		symbol.name = match[3].str();
-
-		m_symbols[symbol.name] = symbol;
 	}
 }
 
-// Constructor
-SymbolDatabase::SymbolDatabase(const unsigned char* buffer, size_t length) {
-	std::string data = bytes_to_string(buffer, length);
-	processSymbolString(data);
-}
-
-// Destructor
-SymbolDatabase::~SymbolDatabase() {
-}
-
-// Get the symbol by name
 const SymbolDatabase::Symbol* SymbolDatabase::getSymbol(const std::string& name) const {
-	auto it = m_symbols.find(name);
-	if (it == m_symbols.end()) {
-		js_error << "Symbol " << name << " not found" << std::endl;
+	auto it = symbols.find(name);
+	if (it == symbols.end()) {
+		validLayout = false;
+		js_error << "Missing save symbol " << name << std::endl;
 		return nullptr;
 	}
 	return &it->second;
 }
 
-// Returns if symbol by name is within rom
-bool SymbolDatabase::isROM(const std::string& name) const {
-	// ROM is from 0x0000 to 0x7FFF
-	const Symbol* symbol = getSymbol(name);
-	if (symbol == nullptr) {
-		return false;
-	}
-	return symbol->address < VRAM_START_ADDRESS;
-}
-
-// Returns if symbol by name is within vram
-bool SymbolDatabase::isVRAM(const std::string& name) const {
-	// VRAM is from 0x8000 to 0x9FFF
-	const Symbol* symbol = getSymbol(name);
-	if (symbol == nullptr) {
-		return false;
-	}
-	return symbol->address >= VRAM_START_ADDRESS && symbol->address < SRAM_START_ADDRESS;
-}
-
-// Returns if symbol by name is within sram
-bool SymbolDatabase::isSRAM(const std::string& name) const {
-	// SRAM is from 0xA000 to 0xBFFF
-	const Symbol* symbol = getSymbol(name);
-	if (symbol == nullptr) {
-		return false;
-	}
-	return symbol->address >= SRAM_START_ADDRESS && symbol->address < WRAM0_START_ADDRESS;
-}
-
-// Returns if symbol by name is within wram
-bool SymbolDatabase::isWRAM(const std::string& name) const {
-	// WRAM is from 0xC000 to 0xDFFF
-	const Symbol* symbol = getSymbol(name);
-	if (symbol == nullptr) {
-		return false;
-	}
-	return symbol->address >= WRAM0_START_ADDRESS && symbol->address < ECHO_WRAM_START_ADDRESS;
-}
-
-// Returns if symbol by name is within hram
-bool SymbolDatabase::isHRAM(const std::string& name) const {
-	// HRAM is from 0xFF80 to 0xFFFF
-	const Symbol* symbol = getSymbol(name);
-	if (symbol == nullptr) {
-		return false;
-	}
-	return symbol->address >= HRAM_START_ADDRESS;
-}
-
-// Returns abosolute sram address (up to 2MiB) of symbol by name
 uint32_t SymbolDatabase::getSRAMAddress(const std::string& name) const {
-	// check is symbol is in SRAM
-	if (!isSRAM(name)) {
+	const Symbol* symbol = getSymbol(name);
+	if (!symbol) return 0;
+	if (symbol->bank >= NUM_SRAM_BANKS || symbol->address < SRAM_START_ADDRESS ||
+	    symbol->address >= WRAM0_START_ADDRESS) {
+		validLayout = false;
+		js_error << "Symbol " << name << " is outside save SRAM." << std::endl;
 		return 0;
 	}
-	// absolute address is bank * 0x2000 + address - 0xA000
-	const Symbol* symbol = getSymbol(name);
 	return symbol->bank * SRAM_BANK_SIZE + symbol->address - SRAM_START_ADDRESS;
 }
 
-uint32_t SymbolDatabase::getOptionsAddress(const std::string& wram_symbol_name, const std::string& block) const {
-	// check if symbol is in WRAM
-	if (!isWRAM(wram_symbol_name)) {
-		js_error <<  "Symbol " << wram_symbol_name << " is not in WRAM" << std::endl;
-		return 0;
-	}
-	// get the address of the wOptions symbol
-	const Symbol* wOptions = getSymbol("wOptions");
-	if (wOptions == nullptr) {
-		return 0;
-	}
-	// calculate the distance between wram_symbol and wOptions error if result is negative
-	const Symbol* wram_symbol = getSymbol(wram_symbol_name);
-	if (wram_symbol == nullptr) {
-		return 0;
-	}
-	int32_t distance = wram_symbol->address - wOptions->address;
-	if (distance < 0) {
-		js_error <<  "Symbol " << wram_symbol_name << " is before wOptions" << std::endl;
-		return 0;
-	}
+uint32_t SymbolDatabase::getSavedAddress(const std::string& name, const char* first, const char* end,
+                                         const std::string& block) const {
+	const auto* field = getSymbol(name);
+	const auto* begin = getSymbol(first);
+	const auto* limit = getSymbol(end);
+	if (!field || !begin || !limit) return 0;
 
-	// calculate the absolute address of the options
-	return getSRAMAddress(block) + distance;
+	// An end label may serve as the exclusive boundary of a copy.
+	if (begin->bank != limit->bank || field->bank != begin->bank ||
+	    begin->address < WRAM0_START_ADDRESS || limit->address > ECHO_WRAM_START_ADDRESS ||
+	    field->address < begin->address || field->address > limit->address) {
+		validLayout = false;
+		js_error << "Symbol " << name << " is outside " << first << " through " << end << "." << std::endl;
+		return 0;
+	}
+	return getSRAMAddress(block) + field->address - begin->address;
 }
 
-// Returns the the distance of the wram symbol from wPlayerData and adds it to the address of sPlayerData
-uint32_t SymbolDatabase::getPlayerDataAddress(const std::string& wram_symbol_name) const {
-	// check if symbol is in WRAM
-	if (!isWRAM(wram_symbol_name)) {
-		js_error <<  "Symbol " << wram_symbol_name << " is not in WRAM" << std::endl;
-		return 0;
-	}
-	// we need to find the equivalent SRAM address of the WRAM symbol
-	// this is done by adding the distance between the wram symbol and wPlayerData to sPlayerData
-
-	// get the address of the wPlayerData symbol
-	const Symbol* wPlayerData = getSymbol("wPlayerData");
-	if (wPlayerData == nullptr) {
-		return 0;
-	}
-	// calculate the distance between wram_symbol and wPlayerData error if result is negative
-	const Symbol* wram_symbol = getSymbol(wram_symbol_name);
-	if (wram_symbol == nullptr) {
-		return 0;
-	}
-	int32_t distance = wram_symbol->address - wPlayerData->address;
-	if (distance < 0) {
-		js_error <<  "Symbol " << wram_symbol_name << " is before wPlayerData" << std::endl;
-		return 0;
-	}
-
-	// calculate the absolute address of the player data
-	return getSRAMAddress("sPlayerData") + distance;
+uint32_t SymbolDatabase::getOptionsAddress(const std::string& name, const std::string& block) const {
+	return getSavedAddress(name, "wOptions", "wOptionsEnd", block);
 }
 
-// Returns the the distance of the wram symbol from wMapData and adds it to the address of sMapData
-uint32_t SymbolDatabase::getMapDataAddress(const std::string& wram_symbol_name) const {
-	// check if symbol is in WRAM
-	if (!isWRAM(wram_symbol_name)) {
-		js_error <<  "Symbol " << wram_symbol_name << " is not in WRAM" << std::endl;
-		return 0;
-	}
-	// we need to find the equivalent SRAM address of the WRAM symbol
-	// this is done by adding the distance between the wram symbol and wCurMapData to sMapData
-
-	// get the address of the wMapData symbol
-	const Symbol* wMapData = getSymbol("wCurMapData");
-	if (wMapData == nullptr) {
-		js_error <<  "Symbol wCurMapData not found" << std::endl;
-		return 0;
-	}
-	// calculate the distance between wram_symbol and wMapData error if result is negative
-	const Symbol* wram_symbol = getSymbol(wram_symbol_name);
-	if (wram_symbol == nullptr) {
-		return 0;
-	}
-	int32_t distance = wram_symbol->address - wMapData->address;
-	if (distance < 0) {
-		js_error <<  "Symbol " << wram_symbol_name << " is before wCurMapData" << std::endl;
-		return 0;
-	}
-
-	// calculate the absolute address of the map data
-	return getSRAMAddress("sMapData") + distance;
+uint32_t SymbolDatabase::getPlayerDataAddress(const std::string& name) const {
+	return getSavedAddress(name, "wPlayerData", "wPlayerDataEnd", "sPlayerData");
 }
 
-// Returns the the distance of the wram symbol from wPokemonData and adds it to the address of sPokemonData
-uint32_t SymbolDatabase::getPokemonDataAddress(const std::string& wram_symbol_name) const {
-	// check if symbol is in WRAM
-	if (!isWRAM(wram_symbol_name)) {
-		js_error <<  "Symbol " << wram_symbol_name << " is not in WRAM" << std::endl;
-		return 0;
-	}
-	// we need to find the equivalent SRAM address of the WRAM symbol
-	// this is done by adding the distance between the wram symbol and wPokemonData to sPokemonData
+uint32_t SymbolDatabase::getMapDataAddress(const std::string& name) const {
+	return getSavedAddress(name, "wCurMapData", "wCurMapDataEnd", "sMapData");
+}
 
-	// get the address of the wPokemonData symbol
-	const Symbol* wPokemonData = getSymbol("wPokemonData");
-	if (wPokemonData == nullptr) {
-		return 0;
-	}
-	// calculate the distance between wram_symbol and wPokemonData error if result is negative
-	const Symbol* wram_symbol = getSymbol(wram_symbol_name);
-	if (wram_symbol == nullptr) {
-		return 0;
-	}
-	int32_t distance = wram_symbol->address - wPokemonData->address;
-	if (distance < 0) {
-		js_error <<  "Symbol " << wram_symbol_name << " is before wPokemonData" << std::endl;
-		return 0;
-	}
-
-	// calculate the absolute address of the pokemon data
-	return getSRAMAddress("sPokemonData") + distance;
+uint32_t SymbolDatabase::getPokemonDataAddress(const std::string& name) const {
+	return getSavedAddress(name, "wPokemonData", "wPokemonDataEnd", "sPokemonData");
 }

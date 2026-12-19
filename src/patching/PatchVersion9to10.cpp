@@ -27,7 +27,7 @@ struct Migration {
 	void patchMagikarpRecord();
 	void patchEvents();
 	void prepareContinue();
-	void finish();
+	bool finish();
 };
 
 /// Reverse the text-delay encoding and request the new initial options on Continue.
@@ -85,8 +85,8 @@ void Migration::prepareContinue() {
 }
 
 /// Mirror the converted game data and sign the v10 save.
-void Migration::finish() {
-	GameDataBlocks(sym10).finish(target, 10);
+bool Migration::finish() {
+	return sym9.valid() && GameDataBlocks(sym10).finish(target, 10);
 }
 
 /// Copy only assigned event ranges before applying version-specific changes.
@@ -216,7 +216,7 @@ bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
 	saved_text::repairDefaultNames(save10, migration.sym10);
 	saved_text::repairV7Stars(save10, migration.sym10);
 	migration.prepareContinue();
-	migration.finish();
+	if (!migration.finish()) return false;
 	js_info << "Successfully patched version 9 save file to version 10." << std::endl;
 	return true;
 }

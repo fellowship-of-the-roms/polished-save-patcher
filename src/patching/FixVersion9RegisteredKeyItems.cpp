@@ -15,8 +15,7 @@ bool fixVersion9RegisteredKeyItems(SaveBinary& oldsave, SaveBinary& patchedsave)
 			repair.target.setByte(first + slot, 0);
 		}
 	}
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion9RegisteredKeyItemsNamespace

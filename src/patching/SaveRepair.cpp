@@ -24,6 +24,6 @@ bool SaveRepair::validate() const {
 	return validateSave(target, symbols);
 }
 
-void SaveRepair::finish() const {
-	GameDataBlocks(symbols).finish(target, version);
+bool SaveRepair::finish() const {
+	return GameDataBlocks(symbols).finish(target, version);
 }

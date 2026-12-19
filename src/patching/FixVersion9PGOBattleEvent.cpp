@@ -16,8 +16,7 @@ bool fixVersion9PGOBattleEvent(SaveBinary& oldsave, SaveBinary& patchedsave) {
 	if (!repair.validate()) return false;
 
 	clearLeaderEvents(repair.cursor, repair.symbols.getPlayerDataAddress("wEventFlags"));
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion9PGOBattleEventNamespace

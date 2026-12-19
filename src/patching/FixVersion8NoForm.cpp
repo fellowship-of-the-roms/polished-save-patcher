@@ -24,8 +24,7 @@ bool fixVersion8NoForm(SaveBinary& oldsave, SaveBinary& patchedsave) {
 	patchRoamers(repair.target, repair.symbols, [](Roamer& mon) {
 		return mon.species && repairForm(mon.species, mon.personality.form);
 	});
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion8NoFormNamespace

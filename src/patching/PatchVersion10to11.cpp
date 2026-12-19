@@ -121,7 +121,7 @@ struct Migration {
 	void patchOptions();
 	void prepareContinue();
 	void patchBattleTower();
-	void finish();
+	bool finish();
 };
 
 /// Check version, Continue markers, checksums, backup state, upstairs location and party capacity.
@@ -356,8 +356,8 @@ void Migration::patchBattleTower() {
 }
 
 /// Mirror migrated primary game data, sign both copies and write the new big-endian version.
-void Migration::finish() {
-	GameDataBlocks(symbols).finish(target, 11);
+bool Migration::finish() {
+	return GameDataBlocks(symbols).finish(target, 11);
 }
 
 } // namespace
@@ -379,7 +379,7 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	migration.patchBattleTower();
 	saved_text::repairDefaultNames(save11, migration.symbols);
 	saved_text::repairV7Stars(save11, migration.symbols);
-	migration.finish();
+	if (!migration.finish()) return false;
 	js_info << "Migrated to v3.3.0. Exit the Pokemon Center upstairs before interacting with anything." << std::endl;
 	return true;
 }

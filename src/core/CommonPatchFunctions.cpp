@@ -94,9 +94,14 @@ GameDataBlocks::GameDataBlocks(const SymbolDatabase& symbols)
 	: primary{symbols.getSRAMAddress("sGameData"), symbols.getSRAMAddress("sGameDataEnd"),
 	          symbols.getSRAMAddress("sChecksum")},
 	  backup{symbols.getSRAMAddress("sBackupGameData"), symbols.getSRAMAddress("sBackupGameDataEnd"),
-	         symbols.getSRAMAddress("sBackupChecksum")} {}
+	         symbols.getSRAMAddress("sBackupChecksum")},
+	  validLayout(symbols.valid() && primary.begin < primary.end && backup.begin < backup.end &&
+	              primary.end - primary.begin == backup.end - backup.begin) {
+	if (!validLayout) js_error << "Invalid save layout. No file will be written." << std::endl;
+}
 
 bool GameDataBlocks::verify(const SaveBinary& save) const {
+	if (!validLayout) return false;
 	for (const auto* block : {&primary, &backup}) {
 		const auto expected = calculateSaveChecksum(save, block->begin, block->end);
 		const auto stored = save.getWord(block->checksum);
@@ -113,7 +118,8 @@ bool GameDataBlocks::verify(const SaveBinary& save) const {
 	return true;
 }
 
-void GameDataBlocks::finish(SaveBinary& target, uint16_t version) const {
+bool GameDataBlocks::finish(SaveBinary& target, uint16_t version) const {
+	if (!validLayout) return false;
 	// Recovery must load the final layout, including changes made after the initial copy.
 	// The two option headers and the separate Options3 bytes are outside this span.
 	SaveBinary::Iterator from(target, primary.begin);
@@ -123,6 +129,7 @@ void GameDataBlocks::finish(SaveBinary& target, uint16_t version) const {
 		target.setWord(block.checksum, calculateSaveChecksum(target, block.begin, block.end));
 	}
 	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, version);
+	return true;
 }
 
 bool validateSave(const SaveBinary& source, const SymbolDatabase& symbols) {

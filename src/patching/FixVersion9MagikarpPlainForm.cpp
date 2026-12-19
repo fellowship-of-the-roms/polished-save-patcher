@@ -23,8 +23,7 @@ bool fixVersion9MagikarpPlainForm(SaveBinary& oldsave, SaveBinary& patchedsave) 
 	if (!repair.validate()) return false;
 
 	patchStoredForms(repair.target, repair.symbols, repairForm);
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion9MagikarpPlainFormNamespace

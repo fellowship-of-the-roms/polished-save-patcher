@@ -77,7 +77,7 @@ struct Migration {
 	void collectFormHistory();
 	void rebuildDexFlags(const char* name, const DexIds& recorded, bool hasUnownHistory);
 	void writeNativeCatchFlags();
-	void finish();
+	bool finish();
 };
 
 /// v7 CheckOwnMonAnywhere accepts traded Pokémon with the Always OT option.
@@ -596,11 +596,11 @@ void Migration::patchDex() {
 }
 
 /// Discard cached scene scripts and sign the v8 save.
-void Migration::finish() {
+bool Migration::finish() {
 	clearPaddingV8V9(sd);
 	clearCachedSceneScripts(it8, sym8);
 	repairCenterWarpV8To10(it8, sym8);
-	GameDataBlocks(sym8).finish(target, 8);
+	return sym7.valid() && GameDataBlocks(sym8).finish(target, 8);
 }
 
 } // namespace
@@ -622,7 +622,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	migration.patchDex();
 	saved_text::repairV7TrendyPhrase(save8, migration.sym8);
 	saved_text::repairV7Stars(save8, migration.sym8);
-	migration.finish();
+	if (!migration.finish()) return false;
 	js_info << "Successfully patched to 3.0.0 save version 8!" << std::endl;
 	return true;
 }

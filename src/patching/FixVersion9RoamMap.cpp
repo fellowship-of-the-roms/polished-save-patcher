@@ -15,8 +15,7 @@ bool fixVersion9RoamMap(SaveBinary& oldsave, SaveBinary& patchedsave) {
 		mon.setMap({NO_MAP, NO_MAP});
 		return true;
 	});
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion9RoamMapNamespace

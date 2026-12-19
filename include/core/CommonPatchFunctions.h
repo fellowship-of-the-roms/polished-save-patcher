@@ -69,7 +69,10 @@ struct GameDataBlocks {
 	/// Verify each stored sum against its own data and report a mismatched copy.
 	bool verify(const SaveBinary& save) const;
 	/// Mirror the finished game data, sign both copies and stamp the save version.
-	void finish(SaveBinary& target, uint16_t version) const;
+	[[nodiscard]] bool finish(SaveBinary& target, uint16_t version) const;
+
+private:
+	bool validLayout;
 };
 
 /// Sum the bytes in [start, end) modulo 65536.

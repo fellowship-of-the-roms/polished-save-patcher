@@ -11,8 +11,7 @@ bool fixVersion9PCWarpID(SaveBinary& oldsave, SaveBinary& patchedsave) {
 
 	if (!checkPokemonCenterUpstairs(repair.target, repair.symbols)) return false;
 	repairCenterWarpV8To10(repair.cursor, repair.symbols);
-	repair.finish();
-	return true;
+	return repair.finish();
 }
 
 } // namespace fixVersion9PCWarpIDNamespace

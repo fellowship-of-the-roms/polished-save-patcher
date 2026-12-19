@@ -10,7 +10,7 @@ struct SaveRepair {
 	/// Require the selected repair's exact version and both source checksums.
 	bool validate() const;
 	/// Keep recovery data in sync with the repaired primary copy.
-	void finish() const;
+	[[nodiscard]] bool finish() const;
 
 	SaveBinary& target;
 	const SymbolDatabase symbols;
