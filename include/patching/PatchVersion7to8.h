@@ -12,9 +12,7 @@ namespace patchVersion7to8Namespace {
 	constexpr int NUM_OBJECT_STRUCTS = 13;
 	constexpr int OBJECT_PALETTE_V7 = 0x06;
 	constexpr int OBJECT_LENGTH_V7 = 0x21;
-	constexpr int OBJECT_LENGTH_V8 = 0x22;
 	constexpr int NUM_KEY_ITEMS_V7 = 30; // zero-based, ending at TYPE_CHART ($1d)
-	constexpr int NUM_APRICORNS = 0x07;
 	constexpr int NUM_FRUIT_TREES_V7 = 0x23;
 	constexpr int CONTACT_LIST_SIZE_V7 = 30;
 	constexpr int NUM_PHONE_CONTACTS_V8 = 0x25;
@@ -123,9 +121,6 @@ namespace patchVersion7to8Namespace {
 
 	/// Migrate the newbox box data from version 7 to version 8.
 	void migrateBoxData(SourceDest& sd, const std::string& prefix);
-
-	/// Helper to map a map group/number pair.
-	void mapAndWriteMapGroupNumber(SourceDest& sd, uint32_t mapGroupAddr7, uint32_t mapGroupAddr8, uint32_t mapNumberAddr7, uint32_t mapNumberAddr8, const std::string& mapName);
 
 	/// Rebuild the v8 save layout, convert Pokémon and items, and reconstruct the Pokédex.
 	bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8);

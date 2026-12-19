@@ -2,6 +2,49 @@
 #include "core/PokemonRecords.h"
 #include <limits>
 
+void SourceDest::copyPlayer(const char* first, const char* end, unsigned lastBytes) {
+	const auto start = sourceSym.getPlayerDataAddress(first);
+	copyDataBlock(*this, start, destSym.getPlayerDataAddress(first), sourceSym.getPlayerDataAddress(end) + lastBytes - start);
+}
+
+void SourceDest::copyPokemon(const char* first, const char* end, unsigned lastBytes) {
+	const auto start = sourceSym.getPokemonDataAddress(first);
+	copyDataBlock(*this, start, destSym.getPokemonDataAddress(first), sourceSym.getPokemonDataAddress(end) + lastBytes - start);
+}
+
+void SourceDest::copyMap(const char* first, const char* end) {
+	const auto start = sourceSym.getMapDataAddress(first);
+	copyDataBlock(*this, start, destSym.getMapDataAddress(first), sourceSym.getMapDataAddress(end) - start);
+}
+
+void SourceDest::copySRAM(const char* first, const char* end, unsigned lastBytes) {
+	const auto start = sourceSym.getSRAMAddress(first);
+	copyDataBlock(*this, start, destSym.getSRAMAddress(first), sourceSym.getSRAMAddress(end) + lastBytes - start);
+}
+
+void clearPaddingV8V9(SourceDest& sd) {
+	const auto player = [&](const char* label) { return sd.destSym.getPlayerDataAddress(label); };
+	const auto pokemon = [&](const char* label) { return sd.destSym.getPokemonDataAddress(label); };
+	const auto gap = [&](uint32_t start, uint32_t end) { clearDataBlock(sd, start, end - start); };
+	constexpr unsigned RTC_BYTES = 4; // day, hour, minute, second
+	gap(player("wRTC") + RTC_BYTES, player("wDST"));
+	gap(player("wTimeOfDayPal") + 1, player("wTimeOfDayPalFlags"));
+	gap(player("wPhoneListEnd"), player("wParkBallsRemaining"));
+	gap(pokemon("wPartyCount") + 1, pokemon("wPartyMons"));
+	gap(pokemon("wUnlockedUnowns") + 1, pokemon("wDayCareMan"));
+	gap(pokemon("wRoamMon3") + sizeof(pokemon_record::Roamer), pokemon("wBestMagikarpLengthMm"));
+}
+
+void migrateRegisteredItems(SourceDest& sd, uint8_t (*mapItem)(uint8_t)) {
+	const auto from = sd.sourceSym.getPokemonDataAddress("wRegisteredItems");
+	const auto to = sd.destSym.getPokemonDataAddress("wRegisteredItems");
+	for (unsigned slot = 0; slot < REGISTERED_ITEM_SLOTS; ++slot) {
+		const auto item = sd.sourceSave.getByte(from + slot);
+		const auto mapped = item ? mapItem(item) : 0;
+		sd.destSave.setByte(to + slot, mapped == 0xff ? 0 : mapped);
+	}
+}
+
 // calculate save checksum
 uint16_t calculateSaveChecksum(const SaveBinary& save, uint32_t start, uint32_t end) {
 	if (start >= end) {

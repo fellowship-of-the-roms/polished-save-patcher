@@ -13,6 +13,13 @@ struct SourceDest {
 	SaveBinary::Iterator &destSave;
 	const SymbolDatabase &sourceSym;
 	const SymbolDatabase &destSym;
+
+	/// Copy a source interval [first, end) to the same named field in the
+	/// destination. Include the last field's width if there is no end label.
+	void copyPlayer(const char* first, const char* end, unsigned lastBytes = 0);
+	void copyPokemon(const char* first, const char* end, unsigned lastBytes = 0);
+	void copyMap(const char* first, const char* end);
+	void copySRAM(const char* first, const char* end, unsigned lastBytes = 0);
 };
 
 /// Validate the ROM's Continue markers, checksums, backup status and party size.
@@ -42,6 +49,12 @@ void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& s
 
 /// Map the v7 A–Z listing to National numbering, including previously upgraded saves.
 void repairAlphabeticalDexMode(SaveBinary::Iterator& save, const SymbolDatabase& symbols);
+
+/// Clear the shared padding in the v8 and v9 layouts after relocating the saved fields.
+void clearPaddingV8V9(SourceDest& sd);
+
+/// Translate occupied Select shortcuts. Empty or unrecognized entries stay empty.
+void migrateRegisteredItems(SourceDest& sd, uint8_t (*mapItem)(uint8_t));
 
 /// A checksummed SRAM span. The end address is exclusive.
 struct SaveChecksumBlock {

@@ -25,26 +25,13 @@ struct Migration {
 	SourceDest sd{it8, it9, sym8, sym9};
 
 	bool validate() const { return validateUpstairsSave(source, sym8); }
-	void clearClockPadding();
 	void patchKeyItems();
 	void patchPlayerData();
 	void patchEvents();
 	void patchMapAndPokemon();
-	void patchRegisteredItems();
 	void prepareContinue();
 	void finish();
 };
-
-/// Clear the retired clock and time-of-day palette bytes.
-void Migration::clearClockPadding() {
-	// clear unused bytes after wRTC, [wRTC + 4, wRTC + 8)
-	js_info << "Clearing 4 unused bytes after wRTC" << std::endl;
-	clearDataBlock(sd, sym9.getPlayerDataAddress("wRTC") + 4, 4);
-
-	// clear unused bytes after wTimeOfDayPal, [wTimeOfDayPal + 1, wTimeOfDayPal + 5)
-	js_info << "Clearing 4 unused bytes after wTimeOfDayPal" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wTimeOfDayPal") + 1, 4);
-}
 
 /// Translate key item IDs into the expanded v9 pocket.
 void Migration::patchKeyItems() {
@@ -66,108 +53,51 @@ void Migration::patchKeyItems() {
 
 /// Relocate inventory, scenes and the phone list in player data.
 void Migration::patchPlayerData() {
-	// Copy from [wNumItems, wMooMooBerries - 1)
-	js_info << "Copying [wNumItems, wMooMooBerries - 1)" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wNumItems"), sym9.getPlayerDataAddress("wNumItems"), sym8.getPlayerDataAddress("wMooMooBerries") - 1 - sym8.getPlayerDataAddress("wNumItems"));
+	// The padding after the eight available NPC trades was removed.
+	sd.copyPlayer("wNumItems", "wTradeFlags", 1);
 	repairAlphabeticalDexMode(it9, sym9);
 
-	// Copy from [wMooMooBerries, wEcruteakHouseSceneID]
-	js_info << "Copying [wMooMooBerries, wEcruteakHouseSceneID]" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wMooMooBerries"), sym9.getPlayerDataAddress("wMooMooBerries"), sym8.getPlayerDataAddress("wEcruteakHouseSceneID") + 1 - sym8.getPlayerDataAddress("wMooMooBerries"));
+	sd.copyPlayer("wMooMooBerries", "wEcruteakHouseSceneID", 1);
 
 	// Clear wRocketHideoutB4FSceneID
 	js_info << "Clearing wRocketHideoutB4FSceneID" << std::endl;
 	it9.setByte(sym9.getPlayerDataAddress("wRocketHideoutB4FSceneID"), 0x00);
 
-	// Copy from [wElmsLabSceneID, wEventFlags)
-	js_info << "Copying [wElmsLabSceneID, wEventFlags)" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wElmsLabSceneID"), sym9.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wEventFlags") - sym8.getPlayerDataAddress("wElmsLabSceneID"));
-
-	// Copy from [wCurBox, wEmotePal]
-	js_info << "Copying [wCurBox, wEmotePal]" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wCurBox"), sym9.getPlayerDataAddress("wCurBox"), sym8.getPlayerDataAddress("wEmotePal") + 1 - sym8.getPlayerDataAddress("wCurBox"));
+	sd.copyPlayer("wElmsLabSceneID", "wEventFlags");
+	sd.copyPlayer("wCurBox", "wEmotePal", 1);
 
 	// Clear the padding and new candy counts, stopping before the saved wings.
 	const auto padding = sym9.getPlayerDataAddress("wEmotePal") + 1;
 	clearDataBlock(sd, padding, sym9.getPlayerDataAddress("wWingAmounts") - padding);
 
-	// Copy from [wWingAmounts, wHiddenGrottoContents)
-	js_info << "Copying [wWingAmounts, wHiddenGrottoContents)" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wWingAmounts"), sym9.getPlayerDataAddress("wWingAmounts"), sym8.getPlayerDataAddress("wHiddenGrottoContents") - sym8.getPlayerDataAddress("wWingAmounts"));
+	sd.copyPlayer("wWingAmounts", "wHiddenGrottoContents");
 
 	// Clear 19 unused bytes before wHiddenGrottoContents
 	js_info << "Clearing 19 unused bytes before wHiddenGrottoContents" << std::endl;
 	clearDataBlock(sd, sym9.getPlayerDataAddress("wHiddenGrottoContents") - RETIRED_LANDMARK_FLAG_BYTES, RETIRED_LANDMARK_FLAG_BYTES);
 
-	// copy [wHiddenGrottoContents, wPhoneListEnd)
-	js_info << "Copying [wHiddenGrottoContents, wPhoneListEnd)" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wHiddenGrottoContents"), sym9.getPlayerDataAddress("wHiddenGrottoContents"), sym8.getPlayerDataAddress("wPhoneListEnd") - sym8.getPlayerDataAddress("wHiddenGrottoContents"));
-
-	// set wPhoneListEnd to 0
-	js_info << "Set wPhoneListEnd to 0" << std::endl;
-	it9.setByte(sym9.getPlayerDataAddress("wPhoneListEnd"), 0);
-
-	// Copy from [wParkBallsRemaining, wPlayerDataEnd)
-	js_info << "Copying [wParkBallsRemaining, wPlayerDataEnd)" << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wParkBallsRemaining"), sym9.getPlayerDataAddress("wParkBallsRemaining"), sym8.getPlayerDataAddress("wPlayerDataEnd") - sym8.getPlayerDataAddress("wParkBallsRemaining"));
+	sd.copyPlayer("wHiddenGrottoContents", "wPhoneListEnd");
+	sd.copyPlayer("wParkBallsRemaining", "wPlayerDataEnd");
 }
 
 /// Move the saved map, party, Pokédex and Day Care blocks into the v9 layout.
 void Migration::patchMapAndPokemon() {
-	// Copy [wCurMapData, wCurMapDataEnd)
-	js_info << "Copying [wCurMapData, wCurMapDataEnd)" << std::endl;
-	copyDataBlock(sd, sym8.getMapDataAddress("wCurMapData"), sym9.getMapDataAddress("wCurMapData"), sym8.getMapDataAddress("wCurMapDataEnd") - sym8.getMapDataAddress("wCurMapData"));
-
-	// Copy [wPokemonData, wPartyCount]
-	js_info << "Copying [wPokemonData, wPartyCount]" << std::endl;
-	copyDataBlock(sd, sym8.getPokemonDataAddress("wPokemonData"), sym9.getPokemonDataAddress("wPokemonData"), sym8.getPokemonDataAddress("wPartyCount") + 1 - sym8.getPokemonDataAddress("wPokemonData"));
-
-	// Clear 7 unused bytes after wPartyCount
-	js_info << "Clearing 7 unused bytes after wPartyCount" << std::endl;
-	clearDataBlock(sd, sym9.getPokemonDataAddress("wPartyCount") + 1, 7);
+	sd.copyMap("wCurMapData", "wCurMapDataEnd");
+	sd.copyPokemon("wPokemonData", "wPartyCount", 1);
 
 	// Clear [wPokedexCaught, wUnlockedUnowns)
 	js_info << "Clearing [wPokedexCaught, wUnlockedUnowns)" << std::endl;
 	clearDataBlock(sd, sym9.getPokemonDataAddress("wPokedexCaught"), sym9.getPokemonDataAddress("wUnlockedUnowns") - sym9.getPokemonDataAddress("wPokedexCaught"));
 
-	// Copy [wPartyMons, wEndPokedexCaught)
-	js_info << "Copying [wPartyMons, wEndPokedexCaught)" << std::endl;
-	copyDataBlock(sd, sym8.getPokemonDataAddress("wPartyMons"), sym9.getPokemonDataAddress("wPartyMons"), sym8.getPokemonDataAddress("wEndPokedexCaught") - sym8.getPokemonDataAddress("wPartyMons"));
-
-	// Copy [wPokedexSeen, wEndPokedexSeen)
-	js_info << "Copying [wPokedexSeen, wEndPokedexSeen)" << std::endl;
-	copyDataBlock(sd, sym8.getPokemonDataAddress("wPokedexSeen"), sym9.getPokemonDataAddress("wPokedexSeen"), sym8.getPokemonDataAddress("wEndPokedexSeen") - sym8.getPokemonDataAddress("wPokedexSeen"));
+	sd.copyPokemon("wPartyMons", "wEndPokedexCaught");
+	sd.copyPokemon("wPokedexSeen", "wEndPokedexSeen");
 
 	// Copy wUnlockedUnowns
 	js_info << "Copying wUnlockedUnowns" << std::endl;
 	it9.setByte(sym9.getPokemonDataAddress("wUnlockedUnowns"), it8.getByte(sym8.getPokemonDataAddress("wUnlockedUnowns")));
 
-	// Clear 2 unused bytes after wUnlockedUnowns
-	js_info << "Clearing 2 unused bytes after wUnlockedUnowns" << std::endl;
-	clearDataBlock(sd, sym9.getPokemonDataAddress("wUnlockedUnowns") + 1, 2);
-
-	// Copy [wDayCareMan, wBestMagikarpLengthMm)
-	js_info << "Copying [wDayCareMan, wBestMagikarpLengthMm)" << std::endl;
-	copyDataBlock(sd, sym8.getPokemonDataAddress("wDayCareMan"), sym9.getPokemonDataAddress("wDayCareMan"), sym8.getPokemonDataAddress("wBestMagikarpLengthMm") - sym8.getPokemonDataAddress("wDayCareMan"));
-
-	// Clear 4 unused bytes before wBestMagikarpLengthMm
-	js_info << "Clearing 4 unused bytes before wBestMagikarpLengthMm" << std::endl;
-	clearDataBlock(sd, sym9.getPokemonDataAddress("wBestMagikarpLengthMm") - 4, 4);
-
-	// Copy [wBestMagikarpLengthMm, wPokemonDataEnd)
-	js_info << "Copying [wBestMagikarpLengthMm, wPokemonDataEnd)" << std::endl;
-	copyDataBlock(sd, sym8.getPokemonDataAddress("wBestMagikarpLengthMm"), sym9.getPokemonDataAddress("wBestMagikarpLengthMm"), sym8.getPokemonDataAddress("wPokemonDataEnd") - sym8.getPokemonDataAddress("wBestMagikarpLengthMm"));
-}
-
-/// Preserve the four Select-menu shortcuts using the same key-item IDs as the v9 pocket.
-void Migration::patchRegisteredItems() {
-	const auto oldSlots = sym8.getPokemonDataAddress("wRegisteredItems");
-	const auto newSlots = sym9.getPokemonDataAddress("wRegisteredItems");
-	for (unsigned slot = 0; slot < REGISTERED_ITEM_SLOTS; ++slot) {
-		const auto item = source.getByte(oldSlots + slot);
-		const auto mapped = mapV8KeyItemToV9(item);
-		target.setByte(newSlots + slot, mapped == 0xff ? 0 : mapped);
-	}
+	sd.copyPokemon("wDayCareMan", "wBestMagikarpLengthMm");
+	sd.copyPokemon("wBestMagikarpLengthMm", "wPokemonDataEnd");
 }
 
 /// Reset cached scripts and repair the upstairs return warp.
@@ -179,6 +109,7 @@ void Migration::prepareContinue() {
 
 /// Mirror the converted game data and sign the v9 save.
 void Migration::finish() {
+	clearPaddingV8V9(sd);
 	GameDataBlocks(sym9).finish(target, 9);
 }
 
@@ -211,12 +142,11 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	Migration migration{save8, save9};
 	if (!migration.validate()) return false;
 
-	migration.clearClockPadding();
 	migration.patchKeyItems();
 	migration.patchPlayerData();
 	migration.patchEvents();
 	migration.patchMapAndPokemon();
-	migration.patchRegisteredItems();
+	migrateRegisteredItems(migration.sd, mapV8KeyItemToV9);
 	migration.prepareContinue();
 	saved_text::repairV7TrendyPhrase(save9, migration.sym9);
 	saved_text::repairV7Stars(save9, migration.sym9);

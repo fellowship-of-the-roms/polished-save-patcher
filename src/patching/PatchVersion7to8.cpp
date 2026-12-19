@@ -68,6 +68,7 @@ struct Migration {
 	void migrateScenesAndEvents();
 	void migratePlayerProgress();
 	void migrateMapData();
+	void translateMap(uint32_t from, uint32_t to);
 	void migratePartyAndDayCare();
 	void migrateHallOfFame();
 	void patchDex();
@@ -212,23 +213,18 @@ void Migration::migrateBoxes() {
 	migrateBoxData(sd, "sNewBox");
 	migrateBoxData(sd, "sBackupNewBox");
 
-	// copy sBoxMons1 to sBoxMons1A
-	js_info <<  "Copying from sBoxMons1 to sBoxMons1A..." << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sBoxMons1"), sym8.getSRAMAddress("sBoxMons1A"), MONDB_ENTRIES_A_V8 * sizeof(savemon_struct_v8));
-
-	js_info << "Clearing " << "sBoxMons1B" << "..." << std::endl;
-	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons1B"), MONDB_ENTRIES_B_V8 * sizeof(savemon_struct_v8));
-	js_info << "Clearing " << "sBoxMons1C" << "..." << std::endl;
-	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons1C"), MONDB_ENTRIES_C_V8 * sizeof(savemon_struct_v8));
-
-	// copy sBoxMons2 to SBoxMons2A
-	js_info <<  "Copying from sBoxMons2 to sBoxMons2A..." << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sBoxMons2"), sym8.getSRAMAddress("sBoxMons2A"), MONDB_ENTRIES_A_V8 * sizeof(savemon_struct_v8));
-
-	js_info << "Clearing " << "sBoxMons2B" << "..." << std::endl;
-	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons2B"), MONDB_ENTRIES_B_V8 * sizeof(savemon_struct_v8));
-	js_info << "Clearing " << "sBoxMons2C" << "..." << std::endl;
-	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons2C"), MONDB_ENTRIES_C_V8 * sizeof(savemon_struct_v8));
+	// Each old bank moves intact into its A region. No v7 records occupy B or C.
+	struct BoxBank { const char *source, *a, *b, *c; };
+	static constexpr BoxBank banks[] = {
+		{"sBoxMons1", "sBoxMons1A", "sBoxMons1B", "sBoxMons1C"},
+		{"sBoxMons2", "sBoxMons2A", "sBoxMons2B", "sBoxMons2C"},
+	};
+	for (const auto& bank : banks) {
+		copyDataBlock(sd, sym7.getSRAMAddress(bank.source), sym8.getSRAMAddress(bank.a),
+			MONDB_ENTRIES_A_V8 * sizeof(savemon_struct_v8));
+		clearDataBlock(sd, sym8.getSRAMAddress(bank.b), MONDB_ENTRIES_B_V8 * sizeof(savemon_struct_v8));
+		clearDataBlock(sd, sym8.getSRAMAddress(bank.c), MONDB_ENTRIES_C_V8 * sizeof(savemon_struct_v8));
+	}
 
 	// Only the two A regions contain v7 records. The new B and C regions are zeroed above.
 	pokemon_record::patchBoxRecords(target, sym8, [](savemon_struct_v8& mon) {
@@ -239,9 +235,7 @@ void Migration::migrateBoxes() {
 
 /// Move link records, facility state, mail and options into their v8 slots.
 void Migration::migrateRecordsAndOptions() {
-	// copy from [sLinkBattleResults, sLinkBattleStatsEnd)
-	js_info << "Copying from [sLinkBattleResults, sLinkBattleStatsEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sLinkBattleResults"), sym8.getSRAMAddress("sLinkBattleResults"), sym7.getSRAMAddress("sLinkBattleStatsEnd") - sym7.getSRAMAddress("sLinkBattleResults"));
+	sd.copySRAM("sLinkBattleResults", "sLinkBattleStatsEnd");
 	// v8 moved the trainer ID from after the name to before it. Battle totals
 	// and each opponent's win/loss/draw counts retain their relative positions.
 	const auto first = sym7.getSRAMAddress("sLinkBattleRecord1Name");
@@ -260,21 +254,14 @@ void Migration::migrateRecordsAndOptions() {
 	it8.setByte(sym8.getSRAMAddress("sBattleTowerChallengeState"), 0);
 	fillDataBlock(sd, tower, towerEnd - tower, 0xff);
 
-	// copy from [sPartyMail, sSaveVersion)
-	js_info << "Copying from [sPartyMail, sSaveVersion)" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sPartyMail"), sym8.getSRAMAddress("sPartyMail"), sym7.getSRAMAddress("sSaveVersion") - sym7.getSRAMAddress("sPartyMail"));
+	sd.copySRAM("sPartyMail", "sSaveVersion");
 
 	// This SRAM area was already relocated. Convert its destination bytes in place.
 	SourceDest mail{it8, it8, sym8, sym8};
 	convertMailRecords(mail, convertMailmsgV7toV8);
 
-	// copy from [sUpgradeStep, sWritingBackup]
-	js_info << "Copying from [sUpgradeStep, sWritingBackup + 1]" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sUpgradeStep"), sym8.getSRAMAddress("sUpgradeStep"), sym7.getSRAMAddress("sWritingBackup") + 1 - sym7.getSRAMAddress("sUpgradeStep"));
-
-	// copy from [sRTCStatusFlags, sLuckyIDNumber]
-	js_info << "Copying from [sRTCStatusFlags, sLuckyIDNumber]" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sRTCStatusFlags"), sym8.getSRAMAddress("sRTCStatusFlags"), sym7.getSRAMAddress("sLuckyIDNumber") + 2 - sym7.getSRAMAddress("sRTCStatusFlags"));
+	sd.copySRAM("sUpgradeStep", "sWritingBackup", 1);
+	sd.copySRAM("sRTCStatusFlags", "sLuckyIDNumber", 2);
 
 	// Both headers stay at their v7 addresses. The Nuzlocke bit becomes Affection,
 	// and the new two-bit EV field takes the Classic value before option review.
@@ -286,51 +273,20 @@ void Migration::migrateRecordsAndOptions() {
 
 /// Expand each object with its palette index and move the surrounding player state.
 void Migration::migratePlayerObjects() {
-	// copy from [wPlayerData, wObjectStructs)
-	js_info <<  "Copying from [wPlayerData, wObjectStructs)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wPlayerData"), sym8.getPlayerDataAddress("wPlayerData"), sym7.getPlayerDataAddress("wObjectStructs") - sym7.getPlayerDataAddress("wPlayerData"));
+	sd.copyPlayer("wPlayerData", "wObjectStructs");
 
-	// clear unused bytes after wRTC, [wRTC + 4, wRTC + 8)
-	js_info << "Clearing 4 unused bytes after wRTC" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wRTC") + 4, 4);
-
-	js_info <<  "Patching Object Structs..." << std::endl;
-
-	// version 8 expanded each object struct by 1 byte to add the palette index byte at the end.
-	// we need to copy the lower nybble of OBJECT_PALETTE_V7 to the new OBJECT_PAL_INDEX_V8
-	// and then copy the rest of the object struct from version 7 to version 8
-	for (int i = 0; i < NUM_OBJECT_STRUCTS; i++) {
-		it7.seek(sym7.getPlayerDataAddress("wObjectStructs") + i * OBJECT_LENGTH_V7);
-		it8.seek(sym8.getPlayerDataAddress("wObjectStructs") + i * OBJECT_LENGTH_V8);
-
-		// string is equal to "wObject" + string(i) + "Structs"
-		std::string objectStruct;
-		if (i == 0) {
-			objectStruct = "wPlayerStruct";
-		} else {
-			objectStruct = "wObject" + std::to_string(i) + "Struct";
-		}
-		// assert that current address is equal to objectStruct
-		if (it7.getAddress() != sym7.getPlayerDataAddress(objectStruct)) {
-			js_error <<  "Unexpected address for " << objectStruct << " in version 7 save file: " << std::hex << it7.getAddress() << ", expected: " << sym7.getPlayerDataAddress(objectStruct) << std::endl;
-		}
-		if (it8.getAddress() != sym8.getPlayerDataAddress(objectStruct)) {
-			js_error <<  "Unexpected address for " << objectStruct << " in version 8 save file: " << std::hex << it8.getAddress() << ", expected: " << sym8.getPlayerDataAddress(objectStruct) << std::endl;
-		}
-		it8.copy(it7, OBJECT_LENGTH_V7);
-		// copy the lower nybble of OBJECT_PALETTE_V7 to OBJECT_PAL_INDEX_V8
-		uint8_t palette = source.getByte(sym7.getPlayerDataAddress("wObjectStructs") + i * OBJECT_LENGTH_V7 + OBJECT_PALETTE_V7) & 0x0F;
-		js_info <<  objectStruct << " Palette: " << std::hex << static_cast<int>(palette) << std::endl;
-		it8.setByte(palette);
+	// Each expanded object ends in a new palette index. Resolve the start
+	// of each record independently so the different strides never mix.
+	for (int i = 0; i < NUM_OBJECT_STRUCTS; ++i) {
+		const auto label = i == 0 ? "wPlayerStruct" : "wObject" + std::to_string(i) + "Struct";
+		const auto from = sym7.getPlayerDataAddress(label);
+		const auto to = sym8.getPlayerDataAddress(label);
+		copyDataBlock(sd, from, to, OBJECT_LENGTH_V7);
+		target.setByte(to + OBJECT_LENGTH_V7, source.getByte(from + OBJECT_PALETTE_V7) & 0x0f);
 	}
 
-	// copy from [wStoneTableAddress, wBattleFactorySwapCount]
-	js_info <<  "Copying from [wStoneTableAddress, wBattleFactorySwapCount]" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wObjectStructsEnd"), sym8.getPlayerDataAddress("wObjectStructsEnd"), sym7.getPlayerDataAddress("wBattleFactorySwapCount") + 1 - sym7.getPlayerDataAddress("wObjectStructsEnd"));
-
-	// copy from [wMapObjects, wEnteredMapFromContinue)
-	js_info <<  "Copying from [wMapObjects, wEnteredMapFromContinue)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wMapObjects"), sym8.getPlayerDataAddress("wMapObjects"), sym7.getPlayerDataAddress("wEnteredMapFromContinue") - sym7.getPlayerDataAddress("wMapObjects"));
+	sd.copyPlayer("wObjectStructsEnd", "wBattleFactorySwapCount", 1);
+	sd.copyPlayer("wMapObjects", "wEnteredMapFromContinue");
 
 	// copy it7 wEnteredMapFromContinue to it8 wEnteredMapFromContinue
 	js_info <<  "Copy wEnteredMapFromContinue" << std::endl;
@@ -340,13 +296,7 @@ void Migration::migratePlayerObjects() {
 	// copy it7 wStatusFlags3 to it8 wStatusFlags3
 	copyDataByte(sd, sym7.getPlayerDataAddress("wStatusFlags3"), sym8.getPlayerDataAddress("wStatusFlags3"));
 
-	// copy from [wTimeOfDayPal, wBadgesEnd)
-	js_info <<  "Copying from [wTimeOfDayPal, wBadgesEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wTimeOfDayPal"), sym8.getPlayerDataAddress("wTimeOfDayPal"), sym7.getPlayerDataAddress("wBadgesEnd") - sym7.getPlayerDataAddress("wTimeOfDayPal"));
-
-	// clear unused bytes after wTimeOfDayPal, [wTimeOfDayPal + 1, wTimeOfDayPal + 5)
-	js_info << "Clearing 4 unused bytes after wTimeOfDayPal" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wTimeOfDayPal") + 1, 4);
+	sd.copyPlayer("wTimeOfDayPal", "wBadgesEnd");
 
 	constexpr unsigned NUM_JOURNALS_V7 = 33;
 	copyPlayerFlags("wPokemonJournals", NUM_JOURNALS_V7, "wPokemonJournalsEnd");
@@ -395,9 +345,7 @@ void Migration::migrateGrottos() {
 
 /// Convert the key-item bitset and remap bag and PC item IDs.
 bool Migration::migrateInventory() {
-	// copy from [wTMsHMs, wTMsHMsEnd)
-	js_info <<  "Copying from [wTMsHMs, wTMsHMsEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wTMsHMs"), sym8.getPlayerDataAddress("wTMsHMs"), sym7.getPlayerDataAddress("wTMsHMsEnd") - sym7.getPlayerDataAddress("wTMsHMs"));
+	sd.copyPlayer("wTMsHMs", "wTMsHMsEnd");
 
 	// The v7 bitset becomes a zero-terminated list of one-based item IDs.
 	const auto oldKeys = sym7.getPlayerDataAddress("wKeyItems");
@@ -442,37 +390,28 @@ bool Migration::migrateInventory() {
 		target.setByte(to + bytes, 0xff);
 	}
 
-	// copy from [wApricorns, wApricorns + NUM_APRICORNS)
-	js_info << "Copying from [wApricorns, wApricorns + NUM_APRICORNS)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wApricorns"), sym8.getPlayerDataAddress("wApricorns"), NUM_APRICORNS);
+	sd.copyPlayer("wApricorns", "wPokegearFlags");
 	return true;
 }
 
 /// Move persistent scenes, translate event IDs and initialize the Navel Rock event.
 void Migration::migrateScenesAndEvents() {
-	// copy from [wPokegearFlags, wAlways0SceneID)
-	js_info <<  "Copy from [wPok*gearFlags, wAlways0SceneID)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wPokegearFlags"), sym8.getPlayerDataAddress("wPokegearFlags"), sym7.getPlayerDataAddress("wAlways0SceneID") - sym7.getPlayerDataAddress("wPokegearFlags"));
+	sd.copyPlayer("wPokegearFlags", "wAlways0SceneID");
 
 	// clear byte before wMooMooBerries
 	js_info << "Clearing byte before wMooMooBerries..." << std::endl;
 	it8.setByte(sym8.getPlayerDataAddress("wMooMooBerries") - 1, 0x00);
 
-	// copy from [wAlways0SceneID, wEcruteakHouseSceneID]
-	js_info <<  "Copy from [wAlways0SceneID, wEcru****HouseSceneID]" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wAlways0SceneID"), sym8.getPlayerDataAddress("wAlways0SceneID"), sym7.getPlayerDataAddress("wEcruteakHouseSceneID") + 1 - sym7.getPlayerDataAddress("wAlways0SceneID"));
+	sd.copyPlayer("wAlways0SceneID", "wEcruteakHouseSceneID", 1);
 
 	// The Route 39 gate, Rugged Road bridge and Snowtop scenes occupy v7 padding.
 	const auto gate = sym8.getPlayerDataAddress("wRoute39RuggedRoadGateSceneID");
 	clearDataBlock(sd, gate, sym8.getPlayerDataAddress("wBattleTowerOutsideSceneID") - gate);
 
-	// clear wEcruteakPokecenter1FSceneID as it is no longer used
-	js_info <<  "Clear wEcru********center1FSceneID..." << std::endl;
+	// Retired wEcruteakPokecenter1FSceneID.
 	it8.setByte(sym8.getPlayerDataAddress("wEcruteakHouseSceneID") + 1, 0x00);
 
-	// copy from [wElmsLabSceneID, wEventFlags)
-	js_info <<  "Copy from [wE***LabSceneID, wEventFlags)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wElmsLabSceneID"), sym7.getPlayerDataAddress("wEventFlags") - sym7.getPlayerDataAddress("wElmsLabSceneID"));
+	sd.copyPlayer("wElmsLabSceneID", "wEventFlags");
 
 	migrateV7Events(sd);
 
@@ -499,28 +438,21 @@ void Migration::migratePlayerProgress() {
 	const auto emote = sym8.getPlayerDataAddress("wEmotePal");
 	clearDataBlock(sd, emote, sym8.getPlayerDataAddress("wCelebiEvent") - emote);
 
-	// copy from [wCelebiEvent, wCurMapCallbacksPointer]
-	js_info <<  "Copy from [wCel***Event, wCurMapCallbacksPointer]" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wCelebiEvent"), sym8.getPlayerDataAddress("wCelebiEvent"), sym7.getPlayerDataAddress("wCurMapCallbacksPointer") + 2 - sym7.getPlayerDataAddress("wCelebiEvent"));
+	sd.copyPlayer("wCelebiEvent", "wCurMapCallbacksPointer", 2);
 	it8.setByte(sym8.getPlayerDataAddress("wDailyTrainerHouseOpponent"), 0); // previously unused
 
 	// clear byte before wDecoBed
 	js_info << "Clear unused byte before wDecoBed..." << std::endl;
 	it8.setByte(sym8.getPlayerDataAddress("wDecoBed") - 1, 0x00);
 
-	// copy from wDecoBed to wFruitTreeFlags
-	js_info <<  "Copy from wDecoBed to wFruitTreeFlags..." << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wDecoBed"), sym8.getPlayerDataAddress("wDecoBed"), sym7.getPlayerDataAddress("wFruitTreeFlags") - sym7.getPlayerDataAddress("wDecoBed"));
+	sd.copyPlayer("wDecoBed", "wFruitTreeFlags");
 
 	// Also clear the retired Nuzlocke landmark flags after the fruit trees.
 	copyPlayerFlags("wFruitTreeFlags", NUM_FRUIT_TREES_V7, "wHiddenGrottoContents");
 	migrateGrottos();
 
-	// copy from [wLuckyNumberDayBuffer, wPhoneList)
-	js_info <<  "Copy from [wLuckyNumberDayBuffer, wPhoneList)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wLuckyNumberDayBuffer"), sym8.getPlayerDataAddress("wLuckyNumberDayBuffer"), sym7.getPlayerDataAddress("wPhoneList") - sym7.getPlayerDataAddress("wLuckyNumberDayBuffer"));
-	mapAndWriteMapGroupNumber(sd, sym7.getPlayerDataAddress("wYanmaMapGroup"), sym8.getPlayerDataAddress("wYanmaMapGroup"),
-		sym7.getPlayerDataAddress("wYanmaMapNumber"), sym8.getPlayerDataAddress("wYanmaMapNumber"), "wYanmaMap");
+	sd.copyPlayer("wLuckyNumberDayBuffer", "wPhoneList");
+	translateMap(sym7.getPlayerDataAddress("wYanmaMapGroup"), sym8.getPlayerDataAddress("wYanmaMapGroup"));
 
 	// Clear v8 wPhoneList
 	js_info <<  "Clear wPhoneList..." << std::endl;
@@ -535,13 +467,14 @@ void Migration::migratePlayerProgress() {
 		}
 	}
 
-	// clear unused byte after wPhoneList (wPhoneListEnd)
-	js_info << "Clear unused byte after wPhoneList..." << std::endl;
-	it8.setByte(sym8.getPlayerDataAddress("wPhoneListEnd"), 0x00);
+	sd.copyPlayer("wParkBallsRemaining", "wPlayerDataEnd");
+}
 
-	// copy from [wParkBallsRemaining, wPlayerDataEnd)
-	js_info <<  "Copy from [wParkBallsRemaining, wPlayerDataEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wParkBallsRemaining"), sym8.getPlayerDataAddress("wParkBallsRemaining"), sym7.getPlayerDataAddress("wPlayerDataEnd") - sym7.getPlayerDataAddress("wParkBallsRemaining"));
+/// Map group and number are consecutive bytes in all saved map references.
+void Migration::translateMap(uint32_t from, uint32_t to) {
+	const auto [group, number] = mapv7toV8(source.getByte(from), source.getByte(from + 1));
+	target.setByte(to, group);
+	target.setByte(to + 1, number);
 }
 
 /// Translate Fly flags and persistent map references into the new map layout.
@@ -555,14 +488,11 @@ void Migration::migrateMapData() {
 		if (spawn < NUM_SPAWNS_V8) setFlagBit(it8, newSpawns, spawn);
 	}
 
-	// Copy from [wDigWarpNumber, wCurMapDataEnd)
-	js_info <<  "Copy from [wDigWarpNumber, wCurMapDataEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getMapDataAddress("wDigWarpNumber"), sym8.getMapDataAddress("wDigWarpNumber"), sym7.getMapDataAddress("wCurMapDataEnd") - sym7.getMapDataAddress("wDigWarpNumber"));
+	sd.copyMap("wDigWarpNumber", "wCurMapDataEnd");
 
-	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wDigMapGroup"), sym8.getMapDataAddress("wDigMapGroup"), sym7.getMapDataAddress("wDigMapNumber"), sym8.getMapDataAddress("wDigMapNumber"), "wDigMap");
-	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wBackupMapGroup"), sym8.getMapDataAddress("wBackupMapGroup"), sym7.getMapDataAddress("wBackupMapNumber"), sym8.getMapDataAddress("wBackupMapNumber"), "wBackupMap");
-	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wLastSpawnMapGroup"), sym8.getMapDataAddress("wLastSpawnMapGroup"), sym7.getMapDataAddress("wLastSpawnMapNumber"), sym8.getMapDataAddress("wLastSpawnMapNumber"), "wLastSpawnMap");
-	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wMapGroup"), sym8.getMapDataAddress("wMapGroup"), sym7.getMapDataAddress("wMapNumber"), sym8.getMapDataAddress("wMapNumber"), "wMap");
+	for (const auto name : {"wDigMapGroup", "wBackupMapGroup", "wLastSpawnMapGroup", "wMapGroup"}) {
+		translateMap(sym7.getMapDataAddress(name), sym8.getMapDataAddress(name));
+	}
 
 	// v7 PokeCenter2FTileCallback used Kanto blocks plus two overrides
 	// on Shamouti. Versions 8–10 restore the cached view over a Johto room.
@@ -588,104 +518,40 @@ void Migration::migrateMapData() {
 
 /// Convert the party, Day Care and contest records and move the surrounding Pokémon data.
 void Migration::migratePartyAndDayCare() {
-	// Copy wPartyCount
-	js_info <<  "Copy wPartyCount..." << std::endl;
 	copyDataByte(sd, sym7.getPokemonDataAddress("wPartyCount"), sym8.getPokemonDataAddress("wPartyCount"));
-
-	// clear 7 unused bytes after wPartyCount
-	js_info << "Clear 7 unused bytes after wPartyCount..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wPartyCount") + 1, 7);
-
-	// copy wPartyMons sizeof(party_struct_v7) * PARTY_LENGTH
-	js_info <<  "Copy wPartyMons..." << std::endl;
-	copyDataBlock(sd, sym7.getPokemonDataAddress("wPartyMons"), sym8.getPokemonDataAddress("wPartyMons"), sizeof(party_struct_v8) * PARTY_LENGTH);
-
-	party_struct_v8 partymon;
-	// fix the party mons
-	js_info <<  "Fix party mons..." << std::endl;
-	for (int i = 0; i < PARTY_LENGTH; i++) {
-		uint16_t species = it8.getByte(sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8));
-		if (species == 0x00) {
-			continue;
-		}
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8)));
-		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8), partymon);
+	sd.copyPokemon("wPartyMons", "wPartyMonNicknamesEnd");
+	const auto convertPartySlot = [&](uint32_t address) {
+		if (!target.getByte(address)) return;
+		const auto mon = loadStruct<party_struct_v8>(it8, address);
+		writeStruct(it8, address, convertPartyV7toV8(mon));
+	};
+	const auto party = sym8.getPokemonDataAddress("wPartyMons");
+	for (unsigned slot = 0; slot < PARTY_LENGTH; ++slot) {
+		convertPartySlot(party + slot * sizeof(party_struct_v8));
 	}
 
-	// copy wPartyMonOTs
-	js_info <<  "Copy wPartyMonOTs..." << std::endl;
-	copyDataBlock(sd, sym7.getPokemonDataAddress("wPartyMonOTs"), sym8.getPokemonDataAddress("wPartyMonOTs"), PARTY_LENGTH * (PLAYER_NAME_LENGTH + 3));
-
-	// copy wPartyMonNicknames PARTY_LENGTH * MON_NAME_LENGTH
-	js_info <<  "Copy wPartyMonNicknames..." << std::endl;
-	copyDataBlock(sd, sym7.getPokemonDataAddress("wPartyMonNicknames"), sym8.getPokemonDataAddress("wPartyMonNicknames"), MON_NAME_LENGTH * PARTY_LENGTH);
-
-	// clear unused byte after wPartyMonNicknames
-	js_info << "Clear unused byte after wPartyMonNicknames..." << std::endl;
-	it8.setByte(sym8.getPokemonDataAddress("wPartyMonNicknamesEnd"), 0x00);
-
-	// We will convert the pokedex caught flags last as we need the full list of caught mons
-
-	// clear unused byte after wPokedexCaught
-	js_info << "Clear unused byte after wPok*dexCaught..." << std::endl;
-	it8.setByte(sym8.getPokemonDataAddress("wEndPokedexCaught"), 0x00);
-
-	// We will convert the pokedex seen flags last as we need the full list of seen mons
-
-	// clear unused byte after wPokedexSeen
-	js_info << "Clear unused byte after wPok*dexSeen..." << std::endl;
-	it8.setByte(sym8.getPokemonDataAddress("wEndPokedexSeen"), 0x00);
-
-	// copy wUnlockedUnowns
-	js_info <<  "Copy wUnlockedUnowns..." << std::endl;
+	// Each old dex array has a spare byte in v8. The dex itself is rebuilt last.
+	for (const auto name : {"wPartyMonNicknamesEnd", "wEndPokedexCaught", "wEndPokedexSeen"}) {
+		it8.setByte(sym8.getPokemonDataAddress(name), 0);
+	}
 	copyDataByte(sd, sym7.getPokemonDataAddress("wUnlockedUnowns"), sym8.getPokemonDataAddress("wUnlockedUnowns"));
 
-	// clear 2 unused bytes after wUnlockedUnowns
-	js_info << "Clear 2 unused bytes after wUnlockedUnowns..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wUnlockedUnowns") + 1, 2);
+	sd.copyPokemon("wDayCareMan", "wBreedMon2", sizeof(breedmon_struct_v8));
 
-	// Copy from [wDayCareMan, wBreedMon2 + sizeof(breed_struct_mon)
-	js_info <<  "Copy [wDayCareMan, wBreedMon2 + sizeof(breed_struct_mon)" << std::endl;
-	copyDataBlock(sd, sym7.getPokemonDataAddress("wDayCareMan"), sym8.getPokemonDataAddress("wDayCareMan"), sym7.getPokemonDataAddress("wBreedMon2") + sizeof(breedmon_struct_v8) - sym7.getPokemonDataAddress("wDayCareMan"));
-
-	breedmon_struct_v8 breedmon;
-	// fix and copy wBreedMon1
-	js_info <<  "fix and copy wBreedMon1..." << std::endl;
-	uint16_t species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon1Species"));
-	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1")));
-		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1"), breedmon);
+	for (const auto name : {"wBreedMon1", "wBreedMon2"}) {
+		const auto address = sym8.getPokemonDataAddress(name);
+		if (!target.getByte(address)) continue;
+		const auto mon = loadStruct<breedmon_struct_v8>(it8, address);
+		writeStruct(it8, address, convertBreedmonV7toV8(mon));
 	}
 
-	// fix wBreedMon2...
-	js_info <<  "Fix wBreedMon2Species..." << std::endl;
-	species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon2Species"));
-	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2")));
-		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2"), breedmon);
-	}
+	// The extra Day Care slot and contest backup count are new.
+	const auto levelUp = sym8.getPokemonDataAddress("wLevelUpMonNickname");
+	clearDataBlock(sd, levelUp, sym8.getPokemonDataAddress("wContestMon") - levelUp);
+	sd.copyPokemon("wContestMon", "wPokemonDataEnd");
+	convertPartySlot(sym8.getPokemonDataAddress("wContestMon"));
 
-	// Clear from [wLevelUpMonNickname to wBugContestBackupPartyCount)
-	js_info <<  "Clear from [wLevelUpMonNickname to wBugContestBackupPartyCount)" << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wLevelUpMonNickname"), sym8.getPokemonDataAddress("wBugContestBackupPartyCount") - sym8.getPokemonDataAddress("wLevelUpMonNickname"));
-
-	// Clear wBugContestBackupPartyCount
-	js_info <<  "Clear wBugContestBackupPartyCount..." << std::endl;
-	it8.setByte(sym8.getPokemonDataAddress("wBugContestBackupPartyCount"), 0x00);
-
-	// copy from wContestMon to wPokemonDataEnd
-	js_info <<  "Copy from wContestMon to w****monDataEnd..." << std::endl;
-	copyDataBlock(sd, sym7.getPokemonDataAddress("wContestMon"), sym8.getPokemonDataAddress("wContestMon"), sym7.getPokemonDataAddress("wPokemonDataEnd") - sym7.getPokemonDataAddress("wContestMon"));
-
-	// fix wContestMonSpecies and wContestMonExtSpecies
-	js_info <<  "Fix wContestMon..." << std::endl;
-	species = it8.getByte(sym8.getPokemonDataAddress("wContestMonSpecies"));
-	if (species != 0x00) {
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon")));
-		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon"), partymon);
-	}
-
-	mapAndWriteMapGroupNumber(sd, sym7.getPokemonDataAddress("wDunsparceMapGroup"), sym8.getPokemonDataAddress("wDunsparceMapGroup"), sym7.getPokemonDataAddress("wDunsparceMapNumber"), sym8.getPokemonDataAddress("wDunsparceMapNumber"), "wDunsp****");
+	translateMap(sym7.getPokemonDataAddress("wDunsparceMapGroup"), sym8.getPokemonDataAddress("wDunsparceMapGroup"));
 
 	pokemon_record::patchRoamers(target, sym8, [](roam_struct_v8& roamer) {
 		if (roamer.species != 0) roamer = convertRoamV7toV8(roamer);
@@ -693,23 +559,8 @@ void Migration::migratePartyAndDayCare() {
 		return true;
 	});
 
-	// clear 4 unused bytes after wRoamMon3
-	js_info << "Clear 4 unused bytes after wRoamMon3..." << std::endl;
-	clearDataBlock(sd, sym8.getPokemonDataAddress("wRoamMon3") + sizeof(roam_struct_v8), 4);
-
-	// fix wRegisteredItems...
-	js_info << "Fix wRegisteredItems..." << std::endl;
-	for (unsigned i = 0; i < REGISTERED_ITEM_SLOTS; ++i) {
-		uint8_t item = it8.getByte(sym8.getPokemonDataAddress("wRegisteredItems") + i);
-		if (item == 0x00) { continue; }
-		item = mapV7KeyItemToV8(item - 1);
-		if (item != 0xFF) {
-			it8.setByte(sym8.getPokemonDataAddress("wRegisteredItems") + i, item);
-		} else {
-			js_warning << "Registered Item " << std::hex << static_cast<int>(it8.getByte(sym8.getPokemonDataAddress("wRegisteredItems") + i)) << " not found in version 8 key item list." << std::endl;
-			it8.setByte(sym8.getPokemonDataAddress("wRegisteredItems") + i, 0x00);
-		}
-	}
+	// v7 shortcuts store the zero-based key item index plus one.
+	migrateRegisteredItems(sd, [](uint8_t item) { return mapV7KeyItemToV8(item - 1); });
 }
 
 /// Collect Pokédex evidence from Hall of Fame teams before finalizing the backup.
@@ -746,6 +597,7 @@ void Migration::patchDex() {
 
 /// Discard cached scene scripts and sign the v8 save.
 void Migration::finish() {
+	clearPaddingV8V9(sd);
 	clearCachedSceneScripts(it8, sym8);
 	repairCenterWarpV8To10(it8, sym8);
 	GameDataBlocks(sym8).finish(target, 8);
@@ -809,22 +661,6 @@ void migrateBoxData(SourceDest &sd, const std::string &prefix) {
 }
 
 // Helper to map a map group/number pair
-void mapAndWriteMapGroupNumber(SourceDest &sd, uint32_t mapGroupAddr7, uint32_t mapGroupAddr8, uint32_t mapNumberAddr7, uint32_t mapNumberAddr8, const std::string &mapName) {
-	uint8_t groupV7 = sd.sourceSave.getByte(mapGroupAddr7);
-	uint8_t numberV7 = sd.sourceSave.getByte(mapNumberAddr7);
-	js_info << "Patching " << mapName << "..." << std::endl;
-	js_info << "V7 Group " << std::hex << static_cast<int>(groupV7) << " V7 Number " << std::hex << static_cast<int>(numberV7) << std::endl;
-	auto v8Map = mapv7toV8(groupV7, numberV7);
-	if (groupV7 != std::get<0>(v8Map) || numberV7 != std::get<1>(v8Map)) {
-		js_info << mapName << " Group " << std::hex << static_cast<int>(groupV7)
-				<< " Number " << std::hex << static_cast<int>(numberV7)
-				<< " converted to Group " << std::hex << (int)std::get<0>(v8Map)
-				<< " Number " << std::hex << (int)std::get<1>(v8Map) << std::endl;
-	}
-	sd.destSave.setByte(mapGroupAddr8, std::get<0>(v8Map));
-	sd.destSave.setByte(mapNumberAddr8, std::get<1>(v8Map));
-}
-
 namespace {
 /// Translate the common fields of breed_struct and savemon_struct. Starting from the
 /// original record preserves each format's distinct PP, stat, name and extra bytes.
