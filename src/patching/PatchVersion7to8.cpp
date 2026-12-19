@@ -462,6 +462,10 @@ void Migration::migrateScenesAndEvents() {
 	js_info <<  "Copy from [wAlways0SceneID, wEcru****HouseSceneID]" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wAlways0SceneID"), sym8.getPlayerDataAddress("wAlways0SceneID"), sym7.getPlayerDataAddress("wEcruteakHouseSceneID") + 1 - sym7.getPlayerDataAddress("wAlways0SceneID"));
 
+	// The Route 39 gate, Rugged Road bridge and Snowtop scenes occupy v7 padding.
+	const auto gate = sym8.getPlayerDataAddress("wRoute39RuggedRoadGateSceneID");
+	clearDataBlock(sd, gate, sym8.getPlayerDataAddress("wBattleTowerOutsideSceneID") - gate);
+
 	// clear wEcruteakPokecenter1FSceneID as it is no longer used
 	js_info <<  "Clear wEcru********center1FSceneID..." << std::endl;
 	it8.setByte(sym8.getPlayerDataAddress("wEcruteakHouseSceneID") + 1, 0x00);

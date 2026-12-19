@@ -92,6 +92,15 @@ class ProgressTests(unittest.TestCase):
         first = self.player(8, "wPhoneList")
         self.assertEqual(result[first:first + 6], bytes((1, 0, 0, 0, 0x10, 0)))
 
+    def test_new_map_scenes_start_at_zero_between_existing_scenes(self):
+        start = self.player(7, "wBattleFacilitySceneID")
+        self.data[start:start + 5] = bytes((2, 0xff, 0xab, 1, 1))
+        for version in (8, 11):
+            result = self.patch(version)
+            scenes = ("wBattleFacilitySceneID", "wRoute39RuggedRoadGateSceneID", "wRuggedRoadSouthSceneID",
+                      "wSnowtopMountainOutsideSceneID", "wBattleTowerOutsideSceneID")
+            self.assertEqual([result[self.player(version, name)] for name in scenes], [2, 0, 0, 0, 1])
+
     def test_journal_padding_is_not_progress(self):
         pos = self.player(7, "wPokemonJournals")
         self.data[pos:pos + 5] = b"\x81\x42\x24\x18\xff"
