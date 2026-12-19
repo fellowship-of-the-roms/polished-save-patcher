@@ -47,7 +47,7 @@ namespace patchVersion7to8Namespace {
 	constexpr uint8_t GYARADOS_V8 = 0x82;
 	constexpr uint8_t GYARADOS_RED_FORM_V7 = 0x11;
 	constexpr uint8_t GYARADOS_RED_FORM_V8 = 0x15;
-	constexpr uint8_t PIKACHU_V8 = 0x19;
+	constexpr uint8_t PIKACHU_V7 = 0x19;
 	constexpr uint8_t PIKACHU_SURF_FORM_V7 = 0x03;
 	constexpr uint8_t PIKACHU_FLY_FORM_V7 = 0x02;
 	constexpr uint8_t SURF_V7 = 0x39;
@@ -131,17 +131,17 @@ namespace patchVersion7to8Namespace {
 	/// Rebuild the v8 save layout, convert Pokémon and items, and reconstruct the Pokédex.
 	bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8);
 
-	/// Translate a checksummed box record and collect its v8 Pokédex evidence.
-	savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& savemon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons);
+	/// Translate a checksummed box record.
+	savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& savemon);
 
-	/// Translate Day Care Pokémon data and collect its special-form dex evidence.
-	breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& breedmon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons);
+	/// Translate Day Care Pokémon data.
+	breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& breedmon);
 
 	/// Convert the party record’s breed data while retaining its battle stats.
-	party_struct_v8 convertPartyV7toV8(const party_struct_v8& party, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons);
+	party_struct_v8 convertPartyV7toV8(const party_struct_v8& party);
 
-	/// Translate a Hall of Fame entry and collect form evidence available without a move list.
-	hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons);
+	/// Translate a Hall of Fame entry, which has no move list.
+	hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon);
 
 	/// Translate a roaming Pokémon’s species, form and map.
 	roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam);

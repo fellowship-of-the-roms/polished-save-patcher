@@ -5,13 +5,45 @@
 #include "core/Logging.h"
 #include "core/SymbolDatabaseContents.h"
 #include <algorithm>
+#include <bitset>
 
 namespace patchVersion7to8Namespace {
 
 namespace {
-/// Species discovered while converting box, party, Day Care and Hall of Fame records.
+constexpr uint8_t UNOWN_V7 = 0xc6;
+constexpr uint8_t MAGIKARP_V7 = 0x81;
+constexpr uint8_t EGG_FLAG = 1 << 6;
+constexpr uint8_t END_OF_TEAM = 0xff;
+constexpr uint8_t END_OF_NAME = 0x53;
+
+/// Surf and Fly are distinguished by the first matching move in party order.
+template <typename Mon>
+uint8_t sourceForm(const Mon& mon) {
+	if (mon.species == PIKACHU_V7) {
+		for (const auto move : mon.moves) {
+			if (move == SURF_V7) return PIKACHU_SURF_FORM_V7;
+			if (move == FLY_V7) return PIKACHU_FLY_FORM_V7;
+		}
+	}
+	return mon.personality.form.id();
+}
+
+/// Indexed by one-based v8 species or form ID, with zero unused.
+using DexIds = std::bitset<NUM_UNIQUE_POKEMON_V8 + 1>;
 struct DexEvidence {
-	std::vector<uint16_t> seen, caught;
+	DexIds seen, caught, owned;
+	bool unownSeen = false, unownCaught = false, magikarpSeenOnly = false;
+
+	void record(uint8_t species, uint8_t form, bool isOwned) {
+		if (!species || species == END_OF_TEAM) return;
+		const auto base = mapV7PkmnToV8(species);
+		if (base == INVALID_SPECIES) return;
+		const auto variant = mapV7SpeciesFormToV8Extspecies(species, form);
+		const auto id = variant == INVALID_SPECIES ? base : variant;
+		seen[id] = caught[id] = true;
+		if (isOwned) owned[base] = true;
+		if (species == UNOWN_V7) unownSeen = unownCaught = true;
+	}
 };
 
 /// State for one v7 to v8 conversion, including Pokédex evidence collected across records.
@@ -36,7 +68,10 @@ struct Migration {
 	void migratePartyAndDayCare();
 	void migrateHallOfFame();
 	void patchDex();
-	void rebuildDexFlags(const char* name, const std::vector<uint16_t>& recorded);
+	bool matchesTrainer(uint16_t id, uint32_t ot, bool packed) const;
+	void collectStoredPokemon();
+	void collectFormHistory();
+	void rebuildDexFlags(const char* name, const DexIds& recorded, bool hasUnownHistory);
 	void writeNativeCatchFlags();
 	void finish();
 };
@@ -53,17 +88,115 @@ bool Migration::validate() const {
 	return true;
 }
 
-/// Combine the mapped v7 Pokédex with the species/form indexes found in stored Pokémon.
-void Migration::rebuildDexFlags(const char* name, const std::vector<uint16_t>& recorded) {
+/// v7 CheckOwnMonAnywhere accepts traded Pokémon with the Always OT option.
+/// Otherwise it checks both trainer ID and name, including the terminator.
+bool Migration::matchesTrainer(uint16_t id, uint32_t ot, bool packed) const {
+	constexpr uint8_t TRADED_AS_OT = 1 << 4;
+	if (source.getByte(sym7.getOptionsAddress("wInitialOptions", "sOptions")) & TRADED_AS_OT) return true;
+	if (id != source.getWord(sym7.getPlayerDataAddress("wPlayerID"))) return false;
+	const auto name = sym7.getPlayerDataAddress("wPlayerName");
+	for (unsigned i = 0; i < PLAYER_NAME_LENGTH; ++i) {
+		uint8_t glyph = END_OF_NAME;
+		if (!packed) {
+			glyph = source.getByte(ot + i);
+		} else if (i < PLAYER_NAME_LENGTH - 1) {
+			// The final terminator is implicit. Bit 7 belongs to the box checksum.
+			glyph = source.getByte(ot + i) | 0x80;
+			if (glyph == 0xfa) glyph = 0x7f; // space
+			else if (glyph == 0xfb) glyph = END_OF_NAME;
+			else if (glyph == 0xfc) glyph = 0;
+		}
+		if (glyph != source.getByte(name + i)) return false;
+		if (glyph == END_OF_NAME) return true;
+	}
+	return false;
+}
+
+/// A valid checksum alone does not establish that a box slot is occupied.
+/// Released Pokémon can remain in the database until the ROM reuses the entry.
+void Migration::collectStoredPokemon() {
+	const auto record = [&](const auto& mon, uint32_t ot, bool packed) {
+		if (mon.personality.form.bits & EGG_FLAG) return;
+		evidence.record(mon.species, sourceForm(mon), matchesTrainer(mon.id, ot, packed));
+	};
+	const auto party = sym7.getPokemonDataAddress("wPartyMons");
+	const auto names = sym7.getPokemonDataAddress("wPartyMonOTs");
+	const auto count = source.getByte(sym7.getPokemonDataAddress("wPartyCount"));
+	for (unsigned i = 0; i < count; ++i) {
+		record(loadStruct<breedmon_struct_v8>(it7, party + i * sizeof(party_struct_v8)),
+			names + i * (PLAYER_NAME_LENGTH + 3), false);
+	}
+	constexpr uint8_t DAYCARE_HAS_MON = 1;
+	struct DayCare { const char *flags, *mon, *ot; };
+	static constexpr DayCare parents[] = {
+		{"wDayCareMan", "wBreedMon1", "wBreedMon1OT"},
+		{"wDayCareLady", "wBreedMon2", "wBreedMon2OT"},
+	};
+	for (const auto& parent : parents) {
+		if (source.getByte(sym7.getPokemonDataAddress(parent.flags)) & DAYCARE_HAS_MON) {
+			record(loadStruct<breedmon_struct_v8>(it7, sym7.getPokemonDataAddress(parent.mon)),
+				sym7.getPokemonDataAddress(parent.ot), false);
+		}
+	}
+	// Continue restores the saved directory over any unsaved PC edits.
+	// Interrupted backups are rejected before migration.
+	for (int n = 1; n <= NUM_BOXES_V7; ++n) {
+		const auto entries = sym7.getSRAMAddress("sBackupNewBox" + std::to_string(n));
+		for (int slot = 0; slot < MONS_PER_BOX; ++slot) {
+			const auto index = source.getByte(entries + slot);
+			if (!index || index > MONDB_ENTRIES_V7) continue;
+			const bool second = isFlagBitSet(it7, entries + MONS_PER_BOX, slot);
+			const auto bank = sym7.getSRAMAddress(second ? "sBoxMons2" : "sBoxMons1");
+			const auto address = bank + (index - 1) * sizeof(savemon_struct_v8);
+			if (!newboxChecksumMatches(source, address)) continue;
+			record(loadStruct<savemon_struct_v8>(it7, address), address + offsetof(savemon_struct_v8, ot), true);
+		}
+	}
+}
+
+/// v7 saved a separate ordered list of Unown catches, even after release,
+/// and recorded the first Unown and Magikarp encounters independently.
+void Migration::collectFormHistory() {
+	const auto list = sym7.getPokemonDataAddress("wUnownDex");
+	const auto end = sym7.getPokemonDataAddress("wUnlockedUnowns");
+	for (auto pos = list; pos < end; ++pos) {
+		const auto form = source.getByte(pos);
+		if (!form) break;
+		if (form <= end - list) evidence.record(UNOWN_V7, form, false);
+	}
+	const auto firstSeen = [&](uint8_t species, const char* field) {
+		if (!isFlagBitSet(it7, sym7.getPokemonDataAddress("wPokedexSeen"), species - 1)) return;
+		const auto form = source.getByte(sym7.getPokemonDataAddress(field));
+		const auto variant = mapV7SpeciesFormToV8Extspecies(species, form);
+		if (variant != INVALID_SPECIES) evidence.seen[variant] = true;
+		else if (form == pokemon_record::PLAIN_FORM) evidence.seen[mapV7PkmnToV8(species)] = true;
+		else return;
+		if (species == UNOWN_V7) evidence.unownSeen = true;
+		// For a caught Magikarp the first sighting may not be the catch.
+		if (species == MAGIKARP_V7) {
+			evidence.magikarpSeenOnly = !isFlagBitSet(it7, sym7.getPokemonDataAddress("wPokedexCaught"), species - 1);
+		}
+	};
+	firstSeen(UNOWN_V7, "wFirstUnownSeen");
+	firstSeen(MAGIKARP_V7, "wFirstMagikarpSeen");
+}
+
+/// Preserve the species-level fallback when the old save has no form history.
+void Migration::rebuildDexFlags(const char* name, const DexIds& recorded, bool hasUnownHistory) {
 	const auto oldFlags = sym7.getPokemonDataAddress(name);
 	const auto dest = sym8.getPokemonDataAddress(name);
 	clearDataBlock(sd, dest, flag_array(NUM_UNIQUE_POKEMON_V8));
 	for (uint16_t bit = 0; bit < NUM_POKEMON_V7; ++bit) {
 		if (!isFlagBitSet(it7, oldFlags, bit)) continue;
+		// A species-wide Unown bit is not proof of having seen or caught A.
+		if (bit + 1 == UNOWN_V7 && hasUnownHistory) continue;
+		if (bit + 1 == MAGIKARP_V7 && evidence.magikarpSeenOnly) continue;
 		const auto species = mapV7PkmnToV8(bit + 1);
 		if (species != INVALID_SPECIES) setFlagBit(it8, dest, species - 1);
 	}
-	for (const auto species : recorded) setFlagBit(it8, dest, static_cast<uint16_t>(species - 1));
+	for (unsigned id = 1; id <= NUM_UNIQUE_POKEMON_V8; ++id) {
+		if (recorded[id]) setFlagBit(it8, dest, id - 1);
+	}
 }
 
 /// Record native catches in the ROM's two flag bytes, in its species order.
@@ -77,7 +210,7 @@ void Migration::writeNativeCatchFlags() {
 	it8.setByte(first, 0);
 	it8.setByte(second, 0);
 	for (unsigned bit = 0; bit < std::size(speciesByBit); ++bit) {
-		if (std::find(evidence.caught.begin(), evidence.caught.end(), speciesByBit[bit]) != evidence.caught.end()) {
+		if (evidence.owned[speciesByBit[bit]]) {
 			setFlagBit(it8, bit < 8 ? first : second, bit % 8);
 		}
 	}
@@ -107,8 +240,8 @@ void Migration::migrateBoxes() {
 	clearDataBlock(sd, sym8.getSRAMAddress("sBoxMons2C"), MONDB_ENTRIES_C_V8 * sizeof(savemon_struct_v8));
 
 	// Only the two A regions contain v7 records. The new B and C regions are zeroed above.
-	pokemon_record::patchBoxRecords(target, sym8, [this](savemon_struct_v8& mon) {
-		mon = convertSavemonV7toV8(mon, evidence.seen, evidence.caught);
+	pokemon_record::patchBoxRecords(target, sym8, [](savemon_struct_v8& mon) {
+		mon = convertSavemonV7toV8(mon);
 		return true;
 	});
 }
@@ -444,7 +577,7 @@ void Migration::migratePartyAndDayCare() {
 		if (species == 0x00) {
 			continue;
 		}
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8)), evidence.seen, evidence.caught);
+		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8)));
 		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wPartyMons") + i * sizeof(party_struct_v8), partymon);
 	}
 
@@ -489,7 +622,7 @@ void Migration::migratePartyAndDayCare() {
 	js_info <<  "fix and copy wBreedMon1..." << std::endl;
 	uint16_t species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon1Species"));
 	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1")), evidence.seen, evidence.caught);
+		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1")));
 		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon1"), breedmon);
 	}
 
@@ -497,7 +630,7 @@ void Migration::migratePartyAndDayCare() {
 	js_info <<  "Fix wBreedMon2Species..." << std::endl;
 	species = it8.getByte(sym8.getPokemonDataAddress("wBreedMon2Species"));
 	if (species != 0x00) {
-		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2")), evidence.seen, evidence.caught);
+		breedmon = convertBreedmonV7toV8(loadStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2")));
 		writeStruct<breedmon_struct_v8>(it8, sym8.getPokemonDataAddress("wBreedMon2"), breedmon);
 	}
 
@@ -517,7 +650,7 @@ void Migration::migratePartyAndDayCare() {
 	js_info <<  "Fix wContestMon..." << std::endl;
 	species = it8.getByte(sym8.getPokemonDataAddress("wContestMonSpecies"));
 	if (species != 0x00) {
-		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon")), evidence.seen, evidence.caught);
+		partymon = convertPartyV7toV8(loadStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon")));
 		writeStruct<party_struct_v8>(it8, sym8.getPokemonDataAddress("wContestMon"), partymon);
 	}
 
@@ -559,7 +692,12 @@ void Migration::migrateHallOfFame() {
 		const auto address = firstTeam + team * sizeof(pokemon_record::HallOfFameTeam);
 		auto record = loadStruct<pokemon_record::HallOfFameTeam>(it8, address);
 		for (auto& mon : record.party) {
-			if (mon.species != 0) mon = convertHofmonV7toV8(mon, evidence.seen, evidence.caught);
+			if (!mon.species || mon.species == END_OF_TEAM) break;
+			// Teams retain form history but omit the original trainer's name.
+			if (record.winCount && !(mon.personality.form.bits & EGG_FLAG)) {
+				evidence.record(mon.species, mon.personality.form.id(), false);
+			}
+			mon = convertHofmonV7toV8(mon);
 		}
 		writeStruct(it8, address, record);
 	}
@@ -567,8 +705,10 @@ void Migration::migrateHallOfFame() {
 
 /// Rebuild seen, caught and native-catch flags after every source of form evidence has been read.
 void Migration::patchDex() {
-	rebuildDexFlags("wPokedexCaught", evidence.caught);
-	rebuildDexFlags("wPokedexSeen", evidence.seen);
+	collectStoredPokemon();
+	collectFormHistory();
+	rebuildDexFlags("wPokedexCaught", evidence.caught, evidence.unownCaught);
+	rebuildDexFlags("wPokedexSeen", evidence.seen, evidence.unownSeen);
 	writeNativeCatchFlags();
 }
 
@@ -602,10 +742,11 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	return true;
 }
 
-// Writes the default box name for the given box number
+// InitializeBoxes uses "Box " followed by the two digits for boxes 17–20.
 void writeDefaultBoxName(SaveBinary::Iterator& it, int boxNum) {
-	// '  BOX XX' where XX is the box number
-	uint8_t box_name_char[] = {0x7f, 0x7f, 0x81, 0xae, 0xb7, 0x7f, static_cast<uint8_t>(0xe0 + (boxNum / 10)), static_cast<uint8_t>(0xe0 + (boxNum % 10))};
+	constexpr uint8_t ZERO = 0xe0;
+	const uint8_t box_name_char[] = {0x81, 0xae, 0xb7, 0x7f,
+		static_cast<uint8_t>(ZERO + boxNum / 10), static_cast<uint8_t>(ZERO + boxNum % 10), END_OF_NAME};
 	for (uint8_t box_char : box_name_char) {
 		it.setByte(box_char);
 		it.next();
@@ -614,35 +755,23 @@ void writeDefaultBoxName(SaveBinary::Iterator& it, int boxNum) {
 
 // Migrate the newbox box data from version 7 to version 8
 void migrateBoxData(SourceDest &sd, const std::string &prefix) {
-	// Clear the boxes
-	js_info << "Clearing v8 " << prefix << " boxes..." << std::endl;
-	for (int n = 1; n < NUM_BOXES_V8 + 1; n++) {
-		clearDataBlock(sd, sd.destSym.getSRAMAddress(prefix + std::to_string(n)), NEWBOX_SIZE);
+	for (int n = 1; n <= NUM_BOXES_V7; ++n) {
+		const auto label = prefix + std::to_string(n);
+		copyDataBlock(sd, sd.sourceSym.getSRAMAddress(label), sd.destSym.getSRAMAddress(label), NEWBOX_SIZE);
+		const auto theme = sd.destSym.getSRAMAddress(label + "Theme");
+		sd.destSave.setByte(theme, mapV7ThemeToV8(sd.destSave.getByte(theme)));
 	}
 
-	// Copy the boxes
-	for (int n = 1; n < NUM_BOXES_V7 + 1; n++) {
-		js_info << "Copying v7 " << prefix << n << " to v8..." << std::endl;
-		copyDataBlock(sd, sd.sourceSym.getSRAMAddress(prefix + std::to_string(n)), sd.destSym.getSRAMAddress(prefix + std::to_string(n)), NEWBOX_SIZE);
-	}
-
-	// Write default box names from NUM_BOXES_V7 + 1 to NUM_BOXES_V8
-	js_info <<  "Writing " << prefix << " default box names..." << std::endl;
-	for (int n = NUM_BOXES_V7 + 1; n < NUM_BOXES_V8 + 1; n++) {
-		sd.destSave.seek(sd.destSym.getSRAMAddress(prefix + std::to_string(n) + "Name"));
-		js_info <<  "Writing default box name for " << prefix << n << "..." << std::endl;
+	// v8 BillsPC_DefaultBoxThemes already uses the destination theme IDs.
+	constexpr uint8_t STEEL = 0x17, FAIRY = 0x20, HEART = 7, SOUL = 8;
+	constexpr uint8_t newThemes[] = {STEEL, FAIRY, HEART, SOUL};
+	static_assert(std::size(newThemes) == NUM_BOXES_V8 - NUM_BOXES_V7);
+	for (int n = NUM_BOXES_V7 + 1; n <= NUM_BOXES_V8; ++n) {
+		const auto label = prefix + std::to_string(n);
+		clearDataBlock(sd, sd.destSym.getSRAMAddress(label), NEWBOX_SIZE);
+		sd.destSave.seek(sd.destSym.getSRAMAddress(label + "Name"));
 		writeDefaultBoxName(sd.destSave, n);
-	}
-
-	// convert pc box themes
-	js_info <<  "Converting " << prefix << " box themes..." << std::endl;
-	for (int n = 1; n < NUM_BOXES_V8 + 1; n++) {
-		uint8_t theme = sd.destSave.getByte(sd.destSym.getSRAMAddress(prefix + std::to_string(n) + "Theme"));
-		uint8_t theme_v8 = mapV7ThemeToV8(theme);
-		if (theme != theme_v8) {
-			js_info <<  "Theme " << std::hex << static_cast<int>(theme) << " converted to " << std::hex << static_cast<int>(theme_v8) << std::endl;
-			sd.destSave.setByte(theme_v8);
-		}
+		sd.destSave.setByte(sd.destSym.getSRAMAddress(label + "Theme"), newThemes[n - NUM_BOXES_V7 - 1]);
 	}
 }
 
@@ -667,7 +796,7 @@ namespace {
 /// Translate the common fields of breed_struct and savemon_struct. Starting from the
 /// original record preserves each format's distinct PP, stat, name and extra bytes.
 template <typename Mon>
-Mon convertStoredMon(const Mon& old, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
+Mon convertStoredMon(const Mon& old) {
 	const auto species = mapV7PkmnToV8(old.species);
 	if (species == INVALID_SPECIES) {
 		js_error << "Unmapped v7 species " << std::hex << static_cast<int>(old.species) << std::endl;
@@ -678,25 +807,9 @@ Mon convertStoredMon(const Mon& old, std::vector<uint16_t>& seen, std::vector<ui
 	form.setSpeciesId(result.species, species);
 	if (form.id() == 0) form.setForm(pokemon_record::PLAIN_FORM);
 
-	// Surf and Fly are distinguished by the first matching move in party order.
-	uint16_t dexIndex = INVALID_SPECIES;
-	if (species == PIKACHU_V8) {
-		for (const auto move : old.moves) {
-			if (move != SURF_V7 && move != FLY_V7) continue;
-			form.setForm(move == SURF_V7 ? PIKACHU_SURF_FORM_V7 : PIKACHU_FLY_FORM_V7);
-			dexIndex = mapV7SpeciesFormToV8Extspecies(old.species, form.id());
-			break;
-		}
-	} else {
-		dexIndex = mapV7SpeciesFormToV8Extspecies(old.species, old.personality.form.id());
-	}
-	// The original box migration also supplied base species as evidence.
-	if constexpr (std::is_same_v<Mon, savemon_struct_v8>) {
-		if (dexIndex == INVALID_SPECIES) dexIndex = species;
-	}
-	if (dexIndex != INVALID_SPECIES) {
-		seen.push_back(dexIndex);
-		caught.push_back(dexIndex);
+	if (old.species == PIKACHU_V7) {
+		const auto id = sourceForm(old);
+		if (id) form.setForm(id);
 	}
 	if (species == MAGIKARP_V8) {
 		const auto mapped = mapV7MagikarpFormToV8(old.personality.form.id());
@@ -722,27 +835,22 @@ Mon convertStoredMon(const Mon& old, std::vector<uint16_t>& seen, std::vector<ui
 }
 } // namespace
 
-savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& mon, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
-	return convertStoredMon(mon, seen, caught);
+savemon_struct_v8 convertSavemonV7toV8(const savemon_struct_v8& mon) {
+	return convertStoredMon(mon);
 }
 
-breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& mon, std::vector<uint16_t>& seen, std::vector<uint16_t>& caught) {
-	return convertStoredMon(mon, seen, caught);
+breedmon_struct_v8 convertBreedmonV7toV8(const breedmon_struct_v8& mon) {
+	return convertStoredMon(mon);
 }
 
-party_struct_v8 convertPartyV7toV8(const party_struct_v8& party, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons) {
-	party_struct_v8 new_party = {};
-	new_party.breedmon = convertBreedmonV7toV8(party.breedmon, seen_mons, caught_mons);
-	new_party.status = party.status;
-	new_party.unused = party.unused;
-	new_party.hp = party.hp;
-	new_party.maxhp = party.maxhp;
-	memcpy(new_party.stats, party.stats, sizeof(party.stats));
+party_struct_v8 convertPartyV7toV8(const party_struct_v8& party) {
+	auto new_party = party;
+	new_party.breedmon = convertBreedmonV7toV8(party.breedmon);
 	return new_party;
 }
 
-hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon, std::vector<uint16_t>& seen_mons, std::vector<uint16_t>& caught_mons) {
-	hofmon_struct_v8 new_hofmon = {};
+hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon) {
+	auto new_hofmon = hofmon;
 	uint16_t species_v8 = mapV7PkmnToV8(hofmon.species);
 	if (species_v8 == INVALID_SPECIES) {
 		js_error << "Hofmon species " << std::hex << static_cast<int>(hofmon.species) << " not found in version 8 mon list." << std::endl;
@@ -751,16 +859,9 @@ hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon, std::vector
 	if (hofmon.species != species_v8) {
 		js_info << "Hofmon species " << std::hex << static_cast<int>(hofmon.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
 	}
-	new_hofmon.personality = hofmon.personality;
 	new_hofmon.personality.form.setSpeciesId(new_hofmon.species, species_v8);
-	new_hofmon.id = hofmon.id;
-	new_hofmon.personality.form.setForm(hofmon.personality.form.id());
+	if (!new_hofmon.personality.form.id()) new_hofmon.personality.form.setForm(pokemon_record::PLAIN_FORM);
 	// Can't do pikachu surf/fly here because we don't have the moves
-	uint16_t extspecies_v8 = mapV7SpeciesFormToV8Extspecies(hofmon.species, hofmon.personality.form.id());
-	if (extspecies_v8 != INVALID_SPECIES) {
-		seen_mons.push_back(extspecies_v8);
-		caught_mons.push_back(extspecies_v8);
-	}
 	if (species_v8 == MAGIKARP_V8) {
 		uint8_t form = mapV7MagikarpFormToV8(hofmon.personality.form.id());
 		if (form == 0xFF) {
@@ -775,15 +876,11 @@ hofmon_struct_v8 convertHofmonV7toV8(const hofmon_struct_v8& hofmon, std::vector
 			new_hofmon.personality.form.setForm(GYARADOS_RED_FORM_V8);
 		}
 	}
-
-
-	new_hofmon.level = hofmon.level;
-	memcpy(new_hofmon.nickname, hofmon.nickname, sizeof(hofmon.nickname));
 	return new_hofmon;
 }
 
 roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
-	roam_struct_v8 new_roam = {};
+	auto new_roam = roam;
 	uint16_t species_v8 = mapV7PkmnToV8(roam.species);
 	if (species_v8 == INVALID_SPECIES) {
 		js_error << "Roam species " << std::hex << static_cast<int>(roam.species) << " not found in version 8 mon list." << std::endl;
@@ -792,9 +889,7 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 	if (roam.species != species_v8) {
 		js_info << "Roam species " << std::hex << static_cast<int>(roam.species) << " converted to " << std::hex << static_cast<int>(species_v8) << std::endl;
 	}
-	new_roam.personality = roam.personality;
 	new_roam.personality.form.setSpeciesId(new_roam.species, species_v8);
-	new_roam.level = roam.level;
 	std::tuple <uint8_t, uint8_t> map_v8 = mapv7toV8(roam.map_group, roam.map_number);
 	if (std::get<0>(map_v8) == 0 && std::get<1>(map_v8) == 0) {
 		new_roam.setMap(std::tuple <uint8_t, uint8_t>(-1, -1));
@@ -803,14 +898,7 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 	} else {
 		new_roam.setMap(map_v8);
 	}
-	new_roam.hp = roam.hp;
-	memcpy(new_roam.dvs, roam.dvs, sizeof(roam.dvs));
-	new_roam.personality.form.setForm(roam.personality.form.id());
-	if (roam.personality.form.id() == 0x00) {
-		new_roam.personality.form.setForm(0x01);
-	} else {
-		new_roam.personality.form.setForm(roam.personality.form.id());
-	}
+	if (!new_roam.personality.form.id()) new_roam.personality.form.setForm(pokemon_record::PLAIN_FORM);
 
 	return new_roam;
 }
