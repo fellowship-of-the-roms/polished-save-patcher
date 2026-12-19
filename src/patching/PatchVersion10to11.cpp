@@ -1,4 +1,5 @@
 #include "patching/PatchVersion10to11.h"
+#include "patching/SavedSprites.h"
 #include "patching/SavedText.h"
 #include "patching/Version11Maps.h"
 #include "core/CommonPatchFunctions.h"
@@ -20,7 +21,6 @@ constexpr uint8_t BATTLETOWER_RENTALMODE = 0x08;
 constexpr uint8_t RELOAD_MAP = 1 << 1, RELOCATED_RETURN_WARP = 1 << 2;
 constexpr uint8_t NICKNAME_OPTIONS = 0x06, NO_TEXT_PAUSE = 1 << 5;
 constexpr uint8_t PLAIN_BADGE = 1 << 2;
-constexpr uint8_t V10_MON_ICON = 0xef, V11_MON_ICON = 0xee;
 constexpr uint8_t NO_WEATHER_DAY = 0xff;
 
 constexpr unsigned DEX_INSERT_BIT = 0x140 - 1; // new Orange Arbok, indexes are species - 1
@@ -317,9 +317,6 @@ void Migration::prepareContinue() {
 	// indoor walking and the normal upstairs scene after the rebuild.
 	target.setByte(player("wPlayerState"), 0);
 	target.setByte(player("wPokecenter2FSceneID"), 0);
-	for (auto address = player("wVariableSprites"); address < player("wStatusFlags3"); ++address) {
-		if (target.getByte(address) == V10_MON_ICON) target.setByte(address, V11_MON_ICON);
-	}
 }
 
 /// Translate valid B/A-tier rental set indexes in the rental party and opponent histories.
@@ -379,6 +376,7 @@ bool patchVersion10to11(SaveBinary& save10, SaveBinary& save11) {
 	migration.patchBattleTower();
 	saved_text::repairDefaultNames(save11, migration.symbols);
 	saved_text::repairV7Stars(save11, migration.symbols);
+	migrateVariableSprites(save11, migration.symbols, 10);
 	if (!migration.finish()) return false;
 	js_info << "Migrated to v3.3.0. Exit the Pokemon Center upstairs before interacting with anything." << std::endl;
 	return true;

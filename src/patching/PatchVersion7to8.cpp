@@ -1,5 +1,6 @@
 #include "patching/PatchVersion7to8.h"
 #include "patching/CenterWarpV8To10.h"
+#include "patching/SavedSprites.h"
 #include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabase.h"
@@ -622,6 +623,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	migration.patchDex();
 	saved_text::repairV7TrendyPhrase(save8, migration.sym8);
 	saved_text::repairV7Stars(save8, migration.sym8);
+	migrateVariableSprites(save8, migration.sym8, 7);
 	if (!migration.finish()) return false;
 	js_info << "Successfully patched to 3.0.0 save version 8!" << std::endl;
 	return true;

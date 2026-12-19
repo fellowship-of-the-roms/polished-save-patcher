@@ -1,6 +1,7 @@
 #include "patching/CenterWarpV8To10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion9to10.h"
+#include "patching/SavedSprites.h"
 #include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabase.h"
@@ -216,6 +217,7 @@ bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
 	saved_text::repairDefaultNames(save10, migration.sym10);
 	saved_text::repairV7Stars(save10, migration.sym10);
 	migration.prepareContinue();
+	migrateVariableSprites(save10, migration.sym10, 9);
 	if (!migration.finish()) return false;
 	js_info << "Successfully patched version 9 save file to version 10." << std::endl;
 	return true;
