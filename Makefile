@@ -29,7 +29,9 @@ INCLUDE_DIR := include
 RESOURCES_DIR := resources
 VERSION_DIRS := resources/version7 resources/version8 resources/version9 resources/version10 resources/version11
 BUILD_DIR := build
-GEN_DIR := $(BUILD_DIR)/generated
+GEN_ROOT := $(BUILD_DIR)/generated
+# Native and WebAssembly objects, including embedded symbols, are incompatible.
+GEN_DIR := $(GEN_ROOT)/$(if $(CLI_VERSION),cli$(EXE),web)
 
 # Source files
 SOURCES := $(SRC_DIR)/core/CommonPatchFunctions.cpp \
@@ -54,7 +56,8 @@ SOURCES := $(SRC_DIR)/core/CommonPatchFunctions.cpp \
            $(SRC_DIR)/main.cpp
 
 # Object files
-OBJECTS := $(SOURCES:.cpp=.o)
+OBJECTS := $(patsubst $(SRC_DIR)/%.cpp,$(GEN_DIR)/%.o,$(SOURCES))
+OBJECT_DIRS := $(sort $(dir $(OBJECTS)))
 
 # Executable name
 ifeq ($(CLI_VERSION),)
@@ -95,7 +98,7 @@ FILTERED_SYM_FILES_O := $(FILTERED_SYM_FILES_CXX:.sym.cpp=.sym.o)
 
 # Patches can introduce new symbol names without changing the source .sym file.
 $(FILTERED_SYM_FILES): $(SOURCES) tools/filter_sym.py
-$(OBJECTS): $(wildcard include/core/*.h include/patching/*.h)
+$(OBJECTS): $(wildcard include/core/*.h include/patching/*.h) | $(OBJECT_DIRS)
 .SECONDARY: $(FILTERED_SYM_FILES)
 
 
@@ -114,11 +117,11 @@ release: LDFLAGS += -O3
 release: all
 
 # Create build directory
-$(BUILD_DIR):
+$(BUILD_DIR) $(OBJECT_DIRS):
 ifeq ($(OS), Windows_NT)
-	if not exist $(BUILD_DIR) mkdir $(BUILD_DIR)
+	if not exist "$@" mkdir "$@"
 else
-	mkdir -p $(BUILD_DIR)
+	mkdir -p $@
 endif
 
 BIN2C := $(BUILD_DIR)/bin2c$(EXE)
@@ -150,11 +153,11 @@ $(TARGET): $(OBJECTS) $(FILTERED_SYM_FILES_O)
 	$(CXX) $^ -o $@ $(LDFLAGS)
 
 # Compilation
-$(SRC_DIR)/%.o: $(SRC_DIR)/%.cpp
+$(GEN_DIR)/%.o: $(SRC_DIR)/%.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # Copy index.html to build directory
-copy-index:
+copy-index: | $(BUILD_DIR)
 ifeq ($(OS), Windows_NT)
 	copy index.html $(BUILD_DIR)\index.html
 	copy styles.css $(BUILD_DIR)\styles.css
@@ -166,13 +169,8 @@ endif
 
 clean:
 ifeq ($(OS), Windows_NT)
-	powershell -Command "& { \
-		$(foreach FILE, $(OBJECTS), Remove-Item -Path '$(FILE)' -Force -ErrorAction SilentlyContinue; ) \
-		Remove-Item -Path 'bin2c.exe' -Force -ErrorAction SilentlyContinue; \
-	}"
 	if exist "$(BUILD_DIR)" rmdir /S /Q "$(BUILD_DIR)"
 else
-	$(RM) $(OBJECTS) bin2c.exe
 	rm -rf $(BUILD_DIR)
 endif
 
@@ -187,11 +185,11 @@ endif
 prune-build:
 ifeq ($(OS), Windows_NT)
 	powershell -Command "& { \
-		Remove-Item -Path '$(GEN_DIR)' -Recurse -Force -ErrorAction SilentlyContinue; \
+		Remove-Item -Path '$(GEN_ROOT)' -Recurse -Force -ErrorAction SilentlyContinue; \
 		Remove-Item -Path '$(BIN2C)' -Force -ErrorAction SilentlyContinue; \
 	}"
 else
-	rm -rf $(GEN_DIR)
+	rm -rf $(GEN_ROOT)
 	$(RM) $(BIN2C)
 endif
 
