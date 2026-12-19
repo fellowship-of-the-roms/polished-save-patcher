@@ -72,7 +72,6 @@ namespace patchVersion7to8Namespace {
 	using hofmon_struct_v8 = pokemon_record::HallOfFameMon;
 	using roam_struct_v8 = pokemon_record::Roamer;
 
-	using mailmsg_struct_v8 = MailMessage;
 
 	/// Converts a version 7 key item to a version 8 key item.
 	uint8_t mapV7KeyItemToV8(uint8_t v7);
@@ -140,8 +139,8 @@ namespace patchVersion7to8Namespace {
 	/// Translate a roaming Pokémon’s species, form and map.
 	roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam);
 
-	/// Translate v7 mail message and author characters into the v8 encoding.
-	mailmsg_struct_v8 convertMailmsgV7toV8(const mailmsg_struct_v8& mailmsg);
+	/// Translate the text and portrait species in a v7 letter.
+	MailMessage convertMailV7toV8(const MailMessage& mail);
 
 }
 

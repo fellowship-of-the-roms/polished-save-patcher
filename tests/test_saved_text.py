@@ -104,6 +104,45 @@ class SavedTextTests(unittest.TestCase):
             expected = bytes.fromhex(new)
             self.assertEqual(self.field(data, target, message, len(expected)), expected)
 
+    def test_mail_portraits_and_author_ids_in_all_four_regions(self):
+        letters = [f"sPartyMon{i}Mail{suffix}" for suffix in ("", "Backup") for i in range(1, 7)]
+        letters += [f"sMailbox{i}{suffix}" for suffix in ("", "Backup") for i in range(1, 11)]
+        changes = {"sMailboxCount": b"\x0a", "sMailboxCountBackup": b"\x0a"}
+        expected = {}
+        for i, letter in enumerate(letters):
+            # Sudowoodo, Togekiss (high bit on the party member), and Eevee.
+            before, after = ((0xb7, 0xb9), (0x77, 0x0f), (0x85, 0x85))[i % 3]
+            author_id = bytes((i, 0xf6))  # high bytes in binary fields are not text
+            changes[letter + "AuthorID"] = author_id + bytes((before, 0xf8))
+            expected[letter + "AuthorID"] = author_id + bytes((after, 0xf8))
+        for target in range(8, 12):
+            result = self.migrate(7, target, changes)
+            for name, record in expected.items():
+                self.assertEqual(self.field(result, target, name, len(record)), record, (target, name))
+        # An empty slot is not evidence of a species, even if its data is stale.
+        unused = {"sMailbox1Species": bytes((0xb7, 0))}
+        result = self.migrate(7, 11, unused)
+        self.assertEqual(self.field(result, 11, "sMailbox1Species", 2), unused["sMailbox1Species"])
+
+    def test_route_31_checks_the_exact_letter(self):
+        # GiftFarfetch_dMail and GiftSpearowMail share this payload. The recipient
+        # compares it to the uncompressed ReceivedSpearowMailText starting in v10.
+        compressed = bytes.fromhex("83 1d aa 7f 82 a0 1c 7f 1f a0 a3 b2 56 16 7f 15 ae 3d 25 b1 ae a0 a3 53")
+        direct = bytes.fromhex("83 a0 b1 aa 7f 82 a0 b5 a4 7f ab a4 a0 a3 b2 56 "
+                               "b3 ae 7f a0 ad ae b3 a7 a4 b1 7f b1 ae a0 a3 53")
+        for version in range(7, 11):
+            for target in range(version + 1, 12):
+                message = "sPartyMon1MailMessage"
+                data = self.migrate(version, target, {message: compressed if version < 10 else direct})
+                expected = compressed if target < 10 else direct
+                self.assertEqual(self.field(data, target, message, len(expected)), expected, (version, target))
+
+    def test_expansion_stops_at_the_message_boundary(self):
+        author = bytes.fromhex("86 91 53 00 00 00 00 00")
+        data = self.migrate(9, 10, {"sMailbox10BackupMessage": bytes([0x4c]) * 32 + b"\x53" + author})
+        self.assertEqual(self.field(data, 10, "sMailbox10BackupMessage", 41),
+                         (bytes.fromhex("a0 b3 b3 ab a4") * 7)[:32] + b"\x53" + author)
+
 
 if __name__ == "__main__":
     unittest.main()

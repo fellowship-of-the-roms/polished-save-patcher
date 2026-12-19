@@ -58,7 +58,7 @@ uint16_t calculateSaveChecksum(const SaveBinary& save, uint32_t start, uint32_t 
 	return checksum;
 }
 
-void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage&)) {
+void forEachMailAddress(const SymbolDatabase& symbols, const std::function<void(uint32_t)>& visit) {
 	struct MailRegion { const char* symbol; unsigned count; };
 	constexpr unsigned MAILBOX_CAPACITY = 10;
 	static constexpr MailRegion regions[] = {
@@ -66,14 +66,19 @@ void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage
 		{"sMailbox", MAILBOX_CAPACITY}, {"sMailboxBackup", MAILBOX_CAPACITY},
 	};
 	for (const auto& region : regions) {
-		const auto source = sd.sourceSym.getSRAMAddress(region.symbol);
-		const auto dest = sd.destSym.getSRAMAddress(region.symbol);
+		const auto start = symbols.getSRAMAddress(region.symbol);
 		for (unsigned slot = 0; slot < region.count; ++slot) {
-			const auto offset = slot * sizeof(MailMessage);
-			const auto record = loadStruct<MailMessage>(sd.sourceSave, source + offset);
-			writeStruct(sd.destSave, dest + offset, convert(record));
+			visit(start + slot * sizeof(MailMessage));
 		}
 	}
+}
+
+void convertMailRecords(SaveBinary& save, const SymbolDatabase& symbols, MailMessage (*convert)(const MailMessage&)) {
+	SaveBinary::Iterator cursor{save, 0};
+	forEachMailAddress(symbols, [&](uint32_t address) {
+		const auto letter = loadStruct<MailMessage>(cursor, address);
+		writeStruct(cursor, address, convert(letter));
+	});
 }
 
 void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& symbols) {

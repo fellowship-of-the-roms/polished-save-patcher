@@ -1,13 +1,19 @@
 #include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/PokemonRecords.h"
+#include <algorithm>
 #include <initializer_list>
+#include <iterator>
 #include <string_view>
 
 namespace saved_text {
 namespace {
 constexpr uint8_t END = 0x53, V7_STAR = 0xf6, STAR = 0xec;
 constexpr unsigned NAME_LENGTH = 11, TRAINER_LENGTH = 8, BOX_NAME_LENGTH = 9;
+
+constexpr uint8_t letterGlyph(char letter) {
+	return letter < 'a' ? 0x80 + letter - 'A' : 0xa0 + letter - 'a';
+}
 
 // Compare through the terminator. InitName may leave unrelated bytes after it.
 void replaceDefault(SaveBinary& save, uint32_t address, std::initializer_list<uint8_t> encoded,
@@ -18,8 +24,7 @@ void replaceDefault(SaveBinary& save, uint32_t address, std::initializer_list<ui
 	}
 	if (save.getByte(cursor) != END) return;
 	for (const char letter : spelling) {
-		const auto glyph = letter < 'a' ? 0x80 + letter - 'A' : 0xa0 + letter - 'a';
-		save.setByte(address++, glyph);
+		save.setByte(address++, letterGlyph(letter));
 	}
 	save.setByte(address, END);
 }
@@ -47,6 +52,50 @@ bool repairPackedStars(uint8_t (&name)[N]) {
 	}
 	return changed;
 }
+}
+
+MailMessage expandV9Mail(const MailMessage& mail) {
+	// v9 charmap.asm in byte order. The Poké and Pokémon tokens at $4d/$4e
+	// still print through NgramStrings. Keep them and all control codes intact.
+	constexpr uint8_t FIRST_GROUP = 0x09, POKE = 0x4d, DONE = 0x52;
+	constexpr uint8_t SPACE = 0x7f, COMMA = 0x9d, APOSTROPHE_S = 0xc5;
+	static constexpr std::string_view groups[] = {
+		"e ", " t", "ou", "in", "th", "he", "t ", "er", "on", "re", "s ", "at", "an", "to", "ha", "ng",
+		"it", "is", "ea", "ve", "ar", "st", "le", "or", "te", "as", "yo", "y ", "r ", " b", "en", "me",
+		"e t", ", ", "es", "e you", "se", "ne", " h", "I ", "our", "You", "nd", "ow", " c", " wa", "ome",
+		"are", "The", "t's", "ut", "nt", "the", "you", "ing", "hat", "and", "for", "all", "here", "that",
+		"have", "rain", "this", "ight", "with", "ould", "attle",
+	};
+	static_assert(std::size(groups) == POKE - FIRST_GROUP);
+
+	auto result = mail;
+	std::fill(std::begin(result.message), std::end(result.message), 0);
+	size_t count = 0;
+	auto emit = [&](uint8_t glyph) {
+		if (count < sizeof(result.message)) result.message[count] = glyph;
+		++count;
+	};
+	for (const auto byte : mail.message) {
+		if (byte < FIRST_GROUP || byte >= POKE) {
+			emit(byte);
+			if (byte == DONE || byte == END) break;
+			continue;
+		}
+		const auto text = groups[byte - FIRST_GROUP];
+		for (size_t i = 0; i < text.size(); ++i) {
+			switch (text[i]) {
+			case ' ': emit(SPACE); break;
+			case ',': emit(COMMA); break;
+			case '\'': emit(APOSTROPHE_S); ++i; break; // 's is a single tile
+			default: emit(letterGlyph(text[i])); break;
+			}
+		}
+	}
+	if (count > sizeof(result.message)) {
+		js_warning << "Expanded mail exceeds the fixed message length. Keeping the first "
+		           << sizeof(result.message) << " tiles." << std::endl;
+	}
+	return result;
 }
 
 void repairV7TrendyPhrase(SaveBinary& save, const SymbolDatabase& symbols) {
@@ -88,14 +137,13 @@ void repairV7Stars(SaveBinary& save, const SymbolDatabase& symbols) {
 		const auto stride = symbols.getSRAMAddress(second) - start;
 		for (unsigned i = 0; i < count; ++i) repairStars(save, start + i * stride, length);
 	};
-	constexpr unsigned BOXES = 20, MAILBOX_CAPACITY = 10, LINK_RECORDS = 5;
+	constexpr unsigned BOXES = 20, LINK_RECORDS = 5;
 	column("sNewBox1Name", "sNewBox2Name", BOXES, BOX_NAME_LENGTH);
 	column("sBackupNewBox1Name", "sBackupNewBox2Name", BOXES, BOX_NAME_LENGTH);
 	column("sLinkBattleRecord1Name", "sLinkBattleRecord2Name", LINK_RECORDS, NAME_LENGTH - 1);
-	column("sPartyMon1MailAuthor", "sPartyMon2MailAuthor", pokemon_record::PARTY_LENGTH, TRAINER_LENGTH);
-	column("sPartyMon1MailBackupAuthor", "sPartyMon2MailBackupAuthor", pokemon_record::PARTY_LENGTH, TRAINER_LENGTH);
-	column("sMailbox1Author", "sMailbox2Author", MAILBOX_CAPACITY, TRAINER_LENGTH);
-	column("sMailbox1BackupAuthor", "sMailbox2BackupAuthor", MAILBOX_CAPACITY, TRAINER_LENGTH);
+	forEachMailAddress(symbols, [&](uint32_t address) {
+		repairStars(save, address + offsetof(MailMessage, author), sizeof(MailMessage::author));
+	});
 
 	using namespace pokemon_record;
 	for (auto team = symbols.getSRAMAddress("sHallOfFame"); team < symbols.getSRAMAddress("sHallOfFameEnd");

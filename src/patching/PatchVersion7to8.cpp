@@ -257,9 +257,7 @@ void Migration::migrateRecordsAndOptions() {
 
 	sd.copySRAM("sPartyMail", "sSaveVersion");
 
-	// This SRAM area was already relocated. Convert its destination bytes in place.
-	SourceDest mail{it8, it8, sym8, sym8};
-	convertMailRecords(mail, convertMailmsgV7toV8);
+	convertMailRecords(target, sym8, convertMailV7toV8);
 
 	sd.copySRAM("sUpgradeStep", "sWritingBackup", 1);
 	sd.copySRAM("sRTCStatusFlags", "sLuckyIDNumber", 2);
@@ -774,8 +772,15 @@ roam_struct_v8 convertRoamV7toV8(const roam_struct_v8& roam) {
 	return new_roam;
 }
 
-mailmsg_struct_v8 convertMailmsgV7toV8(const mailmsg_struct_v8& mailmsg) {
+MailMessage convertMailV7toV8(const MailMessage& mailmsg) {
 	auto new_mailmsg = mailmsg;
+	// ReadAnyMail takes the species byte from the letter. Portrait Mail takes
+	// the form (including the species high bit) from the current party member.
+	constexpr uint8_t FLOWER_MAIL = 0xf5, MIRAGE_MAIL = 0xfe;
+	if (mailmsg.type >= FLOWER_MAIL && mailmsg.type <= MIRAGE_MAIL && mailmsg.species) {
+		const auto species = mapV7PkmnToV8(mailmsg.species);
+		if (species != INVALID_SPECIES) new_mailmsg.species = static_cast<uint8_t>(species);
+	}
 	// Keep the original one-byte conversion for the whole fixed-size mail record.
 	std::transform(std::begin(mailmsg.message), std::end(mailmsg.message), new_mailmsg.message, mapV7CharToV8);
 	constexpr uint8_t V7_THING = 0x4c, V8_TH = 0x0d, V8_ING = 0x3f;

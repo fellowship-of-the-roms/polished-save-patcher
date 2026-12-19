@@ -1,6 +1,7 @@
 #ifndef COMMON_PATCH_FUNCTIONS_H
 #define COMMON_PATCH_FUNCTIONS_H
 #include <cstring>
+#include <functional>
 #include <type_traits>
 #include "SaveBinary.h"
 #include "SymbolDatabase.h"
@@ -41,8 +42,10 @@ struct MailMessage {
 #pragma pack(pop)
 static_assert(sizeof(MailMessage) == 47);
 
-/// Convert the party and mailbox records in the main and backup mail areas.
-void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage&));
+/// Visit party and mailbox letters in both independent mail areas.
+void forEachMailAddress(const SymbolDatabase& symbols, const std::function<void(uint32_t)>& visit);
+/// Convert complete letters after copying them to the destination layout.
+void convertMailRecords(SaveBinary& save, const SymbolDatabase& symbols, MailMessage (*convert)(const MailMessage&));
 
 /// Pre-v11 Continue restores saved scene pointers. Clear them and their counts before resuming.
 void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& symbols);
