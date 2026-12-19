@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify v11 map, option and facility tables against the pinned upstream sources.
+"""Verify v11 event, map, option and facility tables against the pinned upstream sources.
 
 Usage: python3 tools/audit_v11_tables.py /path/to/polishedcrystal
 Optional: append /path/to/old.gbc /path/to/new.gbc to verify assembled sets too.
@@ -12,7 +12,27 @@ import subprocess
 import sys
 from pathlib import Path
 
+from event_flags import load_events
 from generate_v11_maps import OLD_REV, NEW_REV, generate, read
+
+
+def check_event_table(repo):
+    before, after = [load_events(rev, repo) for rev in (OLD_REV, NEW_REV)]
+    assert len(before) == len(after) == 2303
+    assert [i for i, name in enumerate(before) if not name] == list(range(2259, 2303))
+    reserved = {*range(606, 610), 1729, 1730, *range(1860, 1867), 2024, *range(2184, 2188),
+                2217, 2218, 2239, 2260, *range(2297, 2303)}
+    assert {i for i, name in enumerate(after) if not name} == reserved
+    # The old trainer was renamed Cyd. The new Dick is a separate encounter.
+    positions = {name: i for i, name in enumerate(after) if name}
+    moved = [(name, i, positions[name]) for i, name in enumerate(before)
+             if name in positions and positions[name] != i]
+    assert moved == [("EVENT_BEAT_FIREBREATHER_DICK", 1070, 2268)], moved
+    assert after[1070] == "EVENT_BEAT_FIREBREATHER_CYD"
+    assert before[609] == "EVENT_EMERGENCY_SWITCH"
+    assert after[610:621] == [f"EVENT_DOOR_{i}_OPEN" for i in range(1, 12)]
+    assert after[2296] == "EVENT_GOLDENROD_CITY_HIDDEN_SILVER_LEAF"
+    print(f"Events: {len(after) - len(reserved)} assigned, {len(reserved)} reserved, one reused name")
 
 
 def check_map_table(repo):
@@ -65,6 +85,7 @@ def rom_tiers(path):
 
 def main():
     repo = Path(sys.argv[1])
+    check_event_table(repo)
     check_map_table(repo)
     before, after = [tiers(read(repo, rev, "data/battle_tower/parties.asm")) for rev in (OLD_REV, NEW_REV)]
     assert [len(tier) for tier in before] == [61, 140, 143, 88]

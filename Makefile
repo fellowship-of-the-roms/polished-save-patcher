@@ -202,14 +202,7 @@ test-verified-saves:
 test-fixtures: test-verified-saves
 
 test: test-verified-saves
-	python3 tests/test_cli.py
-	python3 tests/test_recovery.py
-	python3 tests/test_v7_progress.py
-	python3 tests/test_v7_pikachu.py
-	python3 tests/test_v7_pokemon.py
-	python3 tests/test_v8_registered_items.py
-	python3 tests/test_saved_text.py
-	python3 tests/test_version11.py
+	python3 -m unittest discover -s tests
 
 test-v11:
 	$(MAKE) clean
