@@ -16,12 +16,14 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 - Outputs detailed logs for troubleshooting.
 - Migrates version 10 saves to Polished Crystal 3.3.0 (save version 11), including Arbok forms, Pokédex entries, Fly destinations, map references, and event state.
 
-The browser offers released targets through version 10 by default. Version 11 is available to web testers with a developer code. Keep the original save and patch it again at the official v3.3.0 release to pick up any migration fixes. The CLI defaults to version 11. The [v3.3.0 save audit](docs/v3.3.0-save-audit.md) records the exact upstream revisions, changes, migration behavior, and validation. Development builds that changed the save layout while still claiming version 10 are not distinguishable from released version 10 saves; use a save last written by a released 3.2.x ROM.
+The browser offers released targets through version 10 by default. Version 11 is available to web testers with a developer code. Keep the original save and patch it again at the official v3.3.0 release to pick up any migration fixes. The CLI defaults to version 11.
+
+See the [migration audit](docs/v3.3.0-save-audit.md) for field mappings and the [release review](docs/release-readiness.md) for tests, upstream changes and limitations. Use saves from released versions. Some development ROMs changed saved data without changing the version number.
 
 ## Architecture Overview
 
-The patcher ships as a WebAssembly module compiled from the C++ sources in `src/`. The browser-hosted UI in `build/polished_save_patcher.html` loads the compiled module, feeds it the uploaded save file, and streams progress back to JavaScript for display. Each patch lives in `src/patching` where it consumes helpers from `src/core` to read and modify binary structures.
-Alternatively, a command line version can be requested (see Build).
+The patcher ships as a WebAssembly module compiled from the C++ sources in `src/`. The browser-hosted UI in `build/index.html` loads the compiled module, feeds it the uploaded save file, and streams progress back to JavaScript for display. Each patch lives in `src/patching` where it consumes helpers from `src/core` to read and modify binary structures.
+The native CLI uses the same migrations.
 
 The patcher embeds the per-version symbol databases as filtered, uncompressed blobs in the compiled binary (WASM/CLI). They are parsed at runtime, and the in-memory symbol map will use more memory than the embedded data.
 
@@ -37,8 +39,8 @@ The patcher embeds the per-version symbol databases as filtered, uncompressed bl
 1. **Save your game near the stairs on the second floor of a Pokémon Center.**
 2. **Back up your original save file somewhere safe.**
 3. Open the [Polished Crystal Save Patcher](https://fellowship-of-the-roms.github.io/polished-save-patcher/).
-4. Click the "Choose File" button to select your old save file.
-5. Click the "Patch Save" button to start the patching process.
+4. Drop a `.sav` or `.srm` file onto the page, or click the upload area to choose a file.
+5. Select a newer target version, then click **Patch Save**.
 6. Once the patching is complete, a new save file will be downloaded automatically.
 7. After loading your patched save for the first time, promptly exit the Pokémon Center before interacting with anything.
 
@@ -125,14 +127,14 @@ You can either build natively on Linux/macOS or use Windows with Emscripten. If 
    # make release CLI_VERSION=1
    ```
 
-   The build artifacts will appear in the `build` directory
+   The web build serves `build/index.html`. For a native build, run `build/polished_save_patcher old.sav new.sav [target_version]` with separate input and output names. Specify `10` to target a released 3.2.x ROM. Omitting the target selects **11 for testing**.
 
 3. **Serve the build locally**:
-   Note on WSL: If you are using WSL, running `python3 -m http.server` directly inside WSL will start the server on WSL's localhost. To access it from a Windows browser, use http://<WSLIP>:8000. Use `ip addr` to find the <WSLIP> address.
+
    ```sh
-   python3 -m http.server
+   python3 -m http.server --directory build
    ```
-   Open [http://localhost:8000](http://localhost:8000) in your browser.
+   Open [http://localhost:8000](http://localhost:8000). In WSL, if localhost forwarding is unavailable, use the WSL IP address on port 8000.
 
 ### Windows Users
 * If you prefer a full Windows approach without WSL, you can:
@@ -143,34 +145,47 @@ You can either build natively on Linux/macOS or use Windows with Emscripten. If 
 
 ## Troubleshooting
 - **`ReferenceError: FS` or missing WASM file**: Re-run `make` to regenerate `polished_save_patcher.js` and ensure the `build` directory is served.
-- **Patch reports "unsupported version"**: Confirm the save originates from versions 7, 8, 9, or 10 and that you selected the correct file (.sav, not .sgm). Version 11 saves already support 3.3.0; repeated migrations and downgrades are rejected.
+- **Unsupported version** — Start from a battery save from version 7, 8, 9 or 10. Emulator save states are incompatible. The patcher rejects repeated migrations and downgrades. For an earlier v11 development build, repatch the original save.
 - **Browser refuses to download output**: Check for pop-up blockers or try a different browser; the download is triggered via JavaScript `Blob`.
 - **`emcc` not found**: Verify the Emscripten environment script was sourced (`emsdk_env` on Windows, `emsdk_env.sh` on Unix-based systems).
 
-## Developer Onboarding
-- Install clang-format and clang-tidy to keep code style consistent; default configurations live in the project root when added.
-- Build locally with `make` before pushing to ensure the WebAssembly artifacts compile.
-- Run `make test-verified-saves` to build the CLI patcher and verify the vendored human-verified saves in `tests/verified-saves`.
-- Run `make test` to also exercise the version 11 migration, or `make test-v11` for only the new migration checks.
-- Run `python tools/map_events.py` and related helpers to regenerate derived data when touching event maps.
-- Prefer adding new patches under `src/patching` with matching headers in `include/patching` and wire them up in the patch orchestration code in `main.cpp`.
-- Document notable save-structure discoveries in `include/core` headers so future romhack support can reuse them.
+## Development and regression checks
 
-## Verified Save Regression Checks
+Run these commands from the repository root with Python 3 and a C++17 toolchain. The web build also needs an active Emscripten environment and Node.js.
 
-- Human-verified save regressions live under `tests/verified-saves`.
-- The explicit verification matrix lives in `tests/verified_save_manifest.json`.
-- Run `make test-verified-saves` to build the CLI patcher, patch each root save to its requested target version, and compare the produced bytes with the corresponding verified `patched_save.sav`.
-- A passing run means every manifest case matches its verified save byte-for-byte.
-- Version 11 tests use the same real saves plus synthetic boundary cases; they are separate from the human-verified v8–v10 golden files. They cover both checksums, RTC trailer preservation, migration chains, map and flag translations, all stored Arbok formats, legendary roamer initialization, all facility set IDs, both option copies, story scene conversions, and invalid inputs.
-- With the upstream repository available, run `python3 tools/audit_v11_tables.py /path/to/polishedcrystal` to verify the option/facility assumptions and `version/minor` PR ancestry against the pinned revisions. See [the v3.3.0 audit](docs/v3.3.0-save-audit.md) for coverage and limitations.
-- Run `python3 tools/audit_v11_scenes.py /path/to/polishedcrystal` to cross-check saved scene bindings and numeric script states, including Burned Tower and Olivine's inserted scenes.
+```sh
+make test
+make release
+node tests/test_web.mjs
+```
+
+- `make test` builds the CLI, checks every case in [the fixture manifest](tests/verified_save_manifest.json) byte for byte and runs the Python regression suite. Use `make test-verified-saves` for just the fixture comparisons or `make test-v11` for the latest migration.
+- The two v7 inputs in `tests/verified-saves` are original saves. The v8–v10 expected outputs include corrections to the historical migrations. The v11 tests use these families and synthetic boundary cases for both save copies, RTC trailers, options, maps, scenes, events, forms, facilities and invalid input.
+- The Node suite exercises the built WebAssembly module, expected outputs, the site's target selection, file switching and download behavior. Run it after building the web version.
+- Keep migration-specific policy in `src/patching` and shared record layouts and conversions in `include/core` and `src/core`. Register new steps in `src/main.cpp` and list their sources in the Makefile.
+
+### Checking a ROM revision
+
+Use a local Polished Crystal clone with the relevant history and tags. The first three scripts verify the audited revisions. The others help review changes since a release. These commands read the clone without switching its checkout.
+
+```sh
+rom=/path/to/polishedcrystal
+python3 tools/audit_event_migrations.py "$rom"
+python3 tools/audit_v11_tables.py "$rom"
+python3 tools/audit_v11_scenes.py "$rom"
+python3 tools/unused_events.py HEAD --repo "$rom"
+python3 tools/map_events.py v3.2.3 HEAD list_diff --repo "$rom" \
+    --rename EVENT_BEAT_FIREBREATHER_DICK EVENT_BEAT_FIREBREATHER_CYD
+python3 tools/map_tuples.py v3.2.3 HEAD --changed --repo "$rom"
+```
+
+Review renames and reused names against the actual scripts. For example, Cyd inherits the original Firebreather Dick's beaten flag, while the new Dick starts unbeaten. See the [v3.3.0 audit](docs/v3.3.0-save-audit.md) for ROM table comparisons and coverage limits.
 
 ## Running From a Release
 If you prefer to use a pre-built release instead of compiling from source:
    1. Download the build package from the [Releases](https://github.com/fellowship-of-the-roms/polished-save-patcher/releases) page.
    2. Extract it into a folder of your choice.
-   3. Star a local server from inside that folder:
+   3. Start a local server from inside that folder:
       ```sh
       python3 -m http.server
       ```

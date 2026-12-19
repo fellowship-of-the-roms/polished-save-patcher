@@ -1,0 +1,70 @@
+# Save patcher 1.2.2 release review
+
+## Guidance for testers
+
+Keep your original battery save. **At the official v3.3.0 release, patch that original again.** A fresh v11 conversion can correct old data that is still identifiable, including certain incorrect sprites, default names, Bill’s appearance and a retired Pokédex setting. It cannot reliably reconstruct information that an earlier conversion already discarded. For example, rerun the v7 conversion from the original if a Portrait Mail species or a Gym reward was lost. Doing so starts from that save’s progress.
+
+Use a save written upstairs in a Pokémon Center by a released ROM. Exit downstairs immediately after loading the result. Keep each output separate. The web page offers releases through v10 and keeps v11 behind the testing prompt. The CLI defaults to v11. Neither accepts a v11→v11 conversion. The rolling patcher build is a prerelease, independent of the ROM release.
+
+## What changed upstream
+
+The [v3.2.3 to master comparison](https://github.com/Rangi42/polishedcrystal/compare/3fa43192379df5c3e7b09a08e4d5d79af4f02f42...1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082) spans **1,133 commits** and **3,532 files** in the endpoint diff. The history inventory includes 3,623 distinct paths, including names that disappeared. Matching GitHub merge commit IDs against that history gave 19 PRs with `version/minor`, 96 without it, and 1,018 commits without a matched PR merge ID. All three groups entered the review. Labels alone would have missed changes.
+
+The [last 34 commits](https://github.com/Rangi42/polishedcrystal/compare/63c0913792638167fcb4984a5d2c42b81a05718c...1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082) touched 86 files. The seven matching PRs (#1708, #1710, #1712, #1713, #1714, #1719 and #1722) had no minor label. The most important new save changes came from outside those PRs.
+
+| Change | Consequence for a migration |
+| --- | --- |
+| [Route 2 house palette](https://github.com/Rangi42/polishedcrystal/commit/39575a896b6896e4317045e413540d381a3803e8) | Despite the title, eight map IDs changed since the previous pin. Route 2 North is now 42:1, Route 3 is 14:1 and Pewter City is 14:3. Rebuilt the mapping from v3.2.3, including the Center return, roamers, respawn and swarm references. |
+| [Grotto item initialization](https://github.com/Rangi42/polishedcrystal/commit/38cb76a263d7d5ca490c92703f6a10670de989dc) | A stale high byte could survive in existing visible or hidden items. Normalize that byte in all 22 slots while preserving Pokémon data and the low item byte. |
+| [Goldenrod Silver Leaf](https://github.com/Rangi42/polishedcrystal/commit/04a28979010c2f4eb66bbe4208a3841579555b44) | Event 2296 is now a pickup. It starts available even when the old unused bits contain garbage. |
+| [Safari Zone houses](https://github.com/Rangi42/polishedcrystal/commit/bcb9db6f80e17fd93b1dab2365dadec2a76e99de), [Cynthia’s Journal](https://github.com/Rangi42/polishedcrystal/pull/1719), [Lavender Radio Tower](https://github.com/Rangi42/polishedcrystal/pull/1722) | Checked the map numbers, journal flag and map attributes. The existing saved identities still work. |
+
+The [forced-switch rendering fix](https://github.com/Rangi42/polishedcrystal/pull/1710) is present in this pin. That battle display issue needed a ROM change. The [save-state report](https://github.com/Rangi42/polishedcrystal/issues/1715) concerns emulator state outside the battery-save format. See the [field-by-field migration audit](v3.3.0-save-audit.md) for options, events, story state, map reloads and other conversions.
+
+## Patcher fixes
+
+The three open patcher reports at the start of the review all reproduced. Previous reports on mail, caught flags, Center exits, Navel Rock, the PGO hideout and file extensions also informed the tests.
+
+| Area | Change |
+| --- | --- |
+| [Recovery copy #47](https://github.com/fellowship-of-the-roms/polished-save-patcher/issues/47) | Finish the primary game data, copy it to the recovery block, then calculate both checksums. The separate option headers remain independent. The shared finalization also covers the one-off repairs. |
+| [Classic EVs #48](https://github.com/fellowship-of-the-roms/polished-save-patcher/issues/48) and [backup options #49](https://github.com/fellowship-of-the-roms/polished-save-patcher/issues/49) | v7→8 selects Classic and requests review. v9→10 translates text speed, removes the old No EXP bit and requests review in both headers. Direct v10→11 preserves the supported settings. |
+| Historical progress | Correct Gym rewards, the Type Chart, swarm and inventory conversions, Bill’s unclaimed Eevee, three new scenes, journal credits and same-day grotto contents. Preserve the event landmark and translate the discontinued alphabetical Dex setting. |
+| Pokémon and mail | Use valid occupied records for catch and form history. Respect the ROM’s PC checksum rule, including padding. Preserve hidden metadata while translating text and the v7 Portrait Mail species byte. Initialize inactive Tower entries within the new record. |
+| Locations and sprites | Repair Route 10, Viridian and Shamouti exits. Remap saved trainers, Copycat, impersonators, link avatars and decorations. [Sprite renumbering](https://github.com/Rangi42/polishedcrystal/commit/485754d0dc9d99c4f9f28c685dc20b2e7f2150c8) could leave wrong Fuchsia trainers even after Continue reloaded the map. |
+| File handling | Reject invalid targets, inconsistent symbol layouts, interrupted writes and unsafe same-file CLI output. Report write failures. Clear obsolete downloads when switching inputs or targets and ignore late reads from a previous file. |
+
+The four migrations now share checked event ranges, saved-block addressing, record and mail traversal, option and recovery handling, and reusable conversion helpers where the formats agree. Each step retains its own rules for data that changed meaning. The Python checks share save layouts, revision access and map/event parsers. Native and WebAssembly builds use separate object directories.
+
+## ROM follow-ups for maintainers
+
+### Before release
+
+1. **Warn testers about early v11 builds.** The Route 2 change above changed map IDs without a second version bump. It also moved the first [overcast alias](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/data/maps/overcast_maps.asm#L10-L12) from 42 to 43, which changes how the [weather lookup](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/events/overcast.asm#L141-L148) interprets a stored value. The v10 upgrade initializes fresh weather and forces reselection. A previously patched v11 file has no reliable build identifier to distinguish the two meanings. Avoid applying either translation twice.
+2. **Align release metadata.** [The Makefile](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/Makefile#L1-L11) and [CI](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/.github/workflows/build.yml#L10-L13) still specify 3.2.3. Update both, check the header version (`0x32` currently) against release policy and refresh the release links. [SAVE_VERSION](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/misc_constants.asm#L19-L20) is already 11. The [map group count](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/map_constants.asm#L723-L726) assembles to 42. Its comment still says 37.
+
+### Two independent ROM behaviors
+
+**Ninth NPC trade overlaps Moomoo’s berry counter.** [Jeeves](https://github.com/Rangi42/polishedcrystal/commit/fd86a90a3445484b068693ec9ca5bf2dfd4aaa98) has [trade index 8](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/npc_trade_constants.asm#L16-L27). [The flag array](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/ram/wramx.asm#L1184-L1186) reserves one byte at `$d9e0`, followed by [Moomoo’s counter](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/maps/Route39Barn.asm#L85-L99) at `$d9e1`. [TradeFlagAction](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/events/npc_trade.asm#L74-L81) passes that index to [SmallFlagAction](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/smallflag.asm#L10-L17).
+
+In vibeEmu, start the two bytes at `00 04`. Setting trade 7 gives `80 04`. Checking trade 8 gives false, setting it gives `80 05`, checking gives true and clearing it restores `80 04`. This was a direct routine test. No current map script invokes Jeeves. Before enabling that trade, allocate a separate persistent bit and assert capacity. Growing the array in place would move subsequent saved fields.
+
+**PC Portrait Mail can draw the wrong Pokémon.** [The mail record](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/macros/ram.asm#L195-L205) stores only a one-byte species. [The reader](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail_2.asm#L38-L49) loads that byte from the letter, while [the portrait renderer](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail_2.asm#L497-L506) reads the form and extended species bit from the currently selected party member. [The PC](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail.asm#L391-L397) passes a mailbox index to [ReadMailMessage](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail.asm#L74-L81).
+
+In vibeEmu, put identical Portrait Mail in both mailbox copies with species byte `$0f`. With Beedrill and Togekiss in the party, enter `ReadMailMessage` for the first letter, varying `wCurPartyMon`. The same letter rendered Beedrill with form byte `$01` and Togekiss with `$21`. Reversing the party reversed the result. This isolates the rendering path with synthetic v11 data. The historical v7 species conversion fixes the low byte only. Decide how to display letters whose original form is unknown. Retaining full identity for future letters needs a storage plan.
+
+## Verification
+
+The [reproducible checks](../README.md#development-and-regression-checks) use the repository’s fixtures, generated boundary cases and the ROM history. Additional local runs used temporary saves and a headless vibeEmu harness. Player files and the emulator harness are excluded from the repository.
+
+| Check | Result |
+| --- | --- |
+| CLI and web | 12 expected-output comparisons and 68 Python tests passed. The Node suite exercised the optimized WebAssembly build, all six special repairs and the web controls. In an additional matrix of 114 inputs, 279 native and web outputs matched byte for byte and repeated upgrades were rejected. |
+| Error paths | The native suite also passed under AddressSanitizer and UndefinedBehaviorSanitizer. A further 256 generated inputs yielded 640 direct versus staged comparisons. Six deliberately inconsistent symbol layouts were rejected. |
+| Events | All 2,304 stored bits at each of the four steps matched the source-based expectations under 14 patterns, including padding and unassigned slots. The same audit detected an incorrect mapping in the previous patcher. |
+| Maps and facilities | Compared 3,021 map declarations across five revisions. Checked 613 maps and 2,089 warps per current ROM variant, 105 scene bindings and scripts in 115 maps. Verified all 432 old facility sets and 134 trainer indices. One Raichu ability differs in the new ROM. |
+| vibeEmu movement | 99 saves written through the game across v7–v10. All 690 Center exit checks passed, including normal and forced recovery loads, all later targets and Faithful v11. Another 60 checks covered six Shamouti starting positions. |
+| vibeEmu persistence | 96 load, options, in-game save and cold restart checks passed, including a tester’s released save. Bill’s gift and subsequent reload passed in 14 cases. The retired Dex selection passed 28 checks with Unown mode locked and unlocked. |
+| vibeEmu graphics | 22 Fuchsia sprite checks passed. All 12 converted Kenya, Bill and Portrait Mail examples rendered like native v11 equivalents. The separate PC portrait issue above also occurs on native v11 data. |
+
+These are targeted tests of saved data and game behavior. Some scenarios use scripted setup or direct routine entry. They do not cover every story branch, a full Factory run, or every third-party emulator and cartridge format. Recheck the final ROM revision if more commits land before release.
