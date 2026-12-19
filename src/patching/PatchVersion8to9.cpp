@@ -28,6 +28,7 @@ struct Migration {
 	void clearClockPadding();
 	void patchKeyItems();
 	void patchPlayerData();
+	void patchEvents();
 	void patchMapAndPokemon();
 	void patchRegisteredItems();
 	void prepareContinue();
@@ -63,7 +64,7 @@ void Migration::patchKeyItems() {
 	}
 }
 
-/// Relocate inventory, scenes, event flags and the phone list in player data.
+/// Relocate inventory, scenes and the phone list in player data.
 void Migration::patchPlayerData() {
 	// Copy from [wNumItems, wMooMooBerries - 1)
 	js_info << "Copying [wNumItems, wMooMooBerries - 1)" << std::endl;
@@ -80,9 +81,6 @@ void Migration::patchPlayerData() {
 	// Copy from [wElmsLabSceneID, wEventFlags)
 	js_info << "Copying [wElmsLabSceneID, wEventFlags)" << std::endl;
 	copyDataBlock(sd, sym8.getPlayerDataAddress("wElmsLabSceneID"), sym9.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wEventFlags") - sym8.getPlayerDataAddress("wElmsLabSceneID"));
-
-	remapEventFlags(sd, NUM_EVENTS, sym9.getPlayerDataAddress("wCurBox") - sym9.getPlayerDataAddress("wEventFlags"), mapV8EventFlagToV9);
-	restoreEcruteakBill(it9, sym9.getPlayerDataAddress("wEventFlags"), BILL_V8_V9);
 
 	// Copy from [wCurBox, wEmotePal]
 	js_info << "Copying [wCurBox, wEmotePal]" << std::endl;
@@ -171,10 +169,8 @@ void Migration::patchRegisteredItems() {
 	}
 }
 
-/// Reset the leader events and cached scripts and repair the upstairs return warp.
+/// Reset cached scripts and repair the upstairs return warp.
 void Migration::prepareContinue() {
-	fixVersion9PGOBattleEventNamespace::clearLeaderEvents(it9, sym9.getPlayerDataAddress("wEventFlags"));
-
 	clearCachedSceneScripts(it9, sym9);
 
 	repairCenterWarpV8To10(it9, sym9);
@@ -183,6 +179,28 @@ void Migration::prepareContinue() {
 /// Mirror the converted game data and sign the v9 save.
 void Migration::finish() {
 	GameDataBlocks(sym9).finish(target, 9);
+}
+
+/// Copy only assigned event ranges before applying version-specific changes.
+void Migration::patchEvents() {
+	static constexpr EventFlagRange ranges[] = {
+		{0, 126}, // EVENT_TEMPORARY_UNTIL_MAP_RELOAD_1 through GOT_MASTER_BALL_FROM_ELM
+		{129, 264}, // EVENT_GOT_AIR_BALLOON_FROM_ROUTE_31_LEADER through CRYS_IN_NAVEL_ROCK
+		{266, 476}, // EVENT_BUGGING_KURT_TOO_MUCH through JACK_ASKED_FOR_PHONE_NUMBER
+		{478, 478}, // EVENT_BEVERLY_ASKED_FOR_PHONE_NUMBER
+		{480, 480}, // EVENT_HUEY_ASKED_FOR_PHONE_NUMBER
+		{482, 759}, // EVENT_GOT_PROTEIN_FROM_HUEY through BEAT_BUG_CATCHER_OSCAR
+		{761, 828}, // EVENT_BEAT_BUG_CATCHER_DAVID through BEAT_FISHER_GIDEON
+		{830, 959}, // EVENT_BEAT_FISHER_HALL through BEAT_POKEMANIAC_AIDAN
+		{961, 1399}, // EVENT_BEAT_COSPLAYER_CLARA through BEAT_VETERANF_JONET
+		{1401, 1440}, // EVENT_BEAT_VETERANF_LITVYAK through BEAT_PIERS_AGAIN
+		{1443, 2013}, // EVENT_BEAT_VICTOR through LUCKY_ISLAND_CIVILIANS
+		{2017, 2046}, // EVENT_MURKY_SWAMP_CHERYL through NOISY_FOREST_PIKABLU
+		{2050, 2201}, // EVENT_KURTS_HOUSE_GRANDDAUGHTER_1 through MAGNET_TUNNEL_TM_GYRO_BALL
+		{2203, 2237}, // EVENT_GOT_CLEAR_AMULET_IN_AZALEA through VIOLET_CEMETERY_CARETAKER
+	};
+	remapEventFlags<ranges>(sd, BILL_V8_V9);
+	fixVersion9PGOBattleEventNamespace::clearLeaderEvents(it9, sym9.getPlayerDataAddress("wEventFlags"));
 }
 
 } // namespace
@@ -195,6 +213,7 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	migration.clearClockPadding();
 	migration.patchKeyItems();
 	migration.patchPlayerData();
+	migration.patchEvents();
 	migration.patchMapAndPokemon();
 	migration.patchRegisteredItems();
 	migration.prepareContinue();
@@ -204,28 +223,6 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	js_info << "Successfully patched to 3.1.0 save version 9!" << std::endl;
 	return true;
 }
-
-	/// Map a v8 event ID to v9, returning INVALID_EVENT_FLAG for an unassigned ID.
-	uint16_t mapV8EventFlagToV9(uint16_t v8) {
-		static constexpr EventFlagRange ranges[] = {
-			{0, 126, 0}, // EVENT_TEMPORARY_UNTIL_MAP_RELOAD_1 through GOT_MASTER_BALL_FROM_ELM
-			{129, 264, 129}, // EVENT_GOT_AIR_BALLOON_FROM_ROUTE_31_LEADER through CRYS_IN_NAVEL_ROCK
-			{266, 476, 266}, // EVENT_BUGGING_KURT_TOO_MUCH through JACK_ASKED_FOR_PHONE_NUMBER
-			{478, 478, 478}, // EVENT_BEVERLY_ASKED_FOR_PHONE_NUMBER
-			{480, 480, 480}, // EVENT_HUEY_ASKED_FOR_PHONE_NUMBER
-			{482, 759, 482}, // EVENT_GOT_PROTEIN_FROM_HUEY through BEAT_BUG_CATCHER_OSCAR
-			{761, 828, 761}, // EVENT_BEAT_BUG_CATCHER_DAVID through BEAT_FISHER_GIDEON
-			{830, 959, 830}, // EVENT_BEAT_FISHER_HALL through BEAT_POKEMANIAC_AIDAN
-			{961, 1399, 961}, // EVENT_BEAT_COSPLAYER_CLARA through BEAT_VETERANF_JONET
-			{1401, 1440, 1401}, // EVENT_BEAT_VETERANF_LITVYAK through BEAT_PIERS_AGAIN
-			{1443, 2013, 1443}, // EVENT_BEAT_VICTOR through LUCKY_ISLAND_CIVILIANS
-			{2017, 2046, 2017}, // EVENT_MURKY_SWAMP_CHERYL through NOISY_FOREST_PIKABLU
-			{2050, 2201, 2050}, // EVENT_KURTS_HOUSE_GRANDDAUGHTER_1 through MAGNET_TUNNEL_TM_GYRO_BALL
-			{2203, 2237, 2203}, // EVENT_GOT_CLEAR_AMULET_IN_AZALEA through VIOLET_CEMETERY_CARETAKER
-		};
-		static_assert(validEventRanges(ranges, NUM_EVENTS));
-		return mapEventFlag(ranges, v8);
-	}
 
 	/// Map a v8 key item to its v9 ID. An unknown ID returns 0xff.
 	uint8_t mapV8KeyItemToV9(uint8_t v8) {

@@ -3,12 +3,12 @@ import re
 import sys
 
 def extract_strings_from_cpp(cpp_dirs):
-    """Extract all string literals from .cpp files under given cpp_dirs."""
+    """Collect literals from implementation files and inline helpers in headers."""
     strings = set()
     for cpp_dir in cpp_dirs:
         for root, _, files in os.walk(cpp_dir):
             for file in files:
-                if file.endswith(".cpp"):
+                if file.endswith((".cpp", ".h")):
                     with open(os.path.join(root, file), 'r', encoding='utf-8', errors='replace') as f:
                         content = f.read()
                         # Find all string literals "...", accounting for escaped quotes
@@ -64,8 +64,7 @@ def main():
     input_sym = sys.argv[1]
     output_sym_filtered = sys.argv[2]
 
-    # Directories containing the .cpp files whose string literals we want to allow
-    cpp_dirs = ["src/patching", "src/core"]
+    cpp_dirs = ["src/patching", "src/core", "include/patching", "include/core"]
 
     # Extract valid strings from all .cpp files in specified directories
     valid_strings = extract_strings_from_cpp(cpp_dirs)

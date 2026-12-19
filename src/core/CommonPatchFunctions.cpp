@@ -216,32 +216,6 @@ bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex) 
 	return it.getBit(baseAddress + (bitIndex / 8), bitIndex % 8);
 }
 
-void remapEventFlags(SourceDest& sd, unsigned sourceBitCount, int destBytes,
-                     uint16_t (*mapId)(uint16_t)) {
-	const auto source = sd.sourceSym.getPlayerDataAddress("wEventFlags");
-	const auto dest = sd.destSym.getPlayerDataAddress("wEventFlags");
-	clearDataBlock(sd, dest, destBytes);
-	for (unsigned bit = 0; bit < sourceBitCount; ++bit) {
-		if (!isFlagBitSet(sd.sourceSave, source, bit)) continue;
-		const auto next = mapId(bit);
-		if (next == UINT16_MAX) {
-			js_warning << "Event flag " << std::dec << bit << " has no destination." << std::endl;
-			continue;
-		}
-		if (bit != next) js_info << "Event flag " << std::dec << bit << " converted to " << next << std::endl;
-		setFlagBit(sd.destSave, dest, next);
-	}
-}
-
-void restoreEcruteakBill(SaveBinary::Iterator& save, uint32_t events, BillEvents bill) {
-	// Before visiting Ecruteak, v7 hid Bill in both locations. The scene that
-	// showed him no longer runs, even on saves upgraded by earlier patchers.
-	constexpr unsigned GOT_EEVEE = 84;
-	if (isFlagBitSet(save, events, bill.neverMet) && !isFlagBitSet(save, events, GOT_EEVEE)) {
-		clearFlagBit(save, events, bill.hiddenInEcruteak);
-	}
-}
-
 namespace {
 // The ROM gives the name bytes different weights and stores the checksum MSB first.
 constexpr unsigned BOX_NAMES_OFFSET = offsetof(pokemon_record::BoxMon, nickname);

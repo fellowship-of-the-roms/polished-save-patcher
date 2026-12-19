@@ -97,8 +97,9 @@ FILTERED_SYM_FILES_CXX := $(FILTERED_SYM_FILES:.sym=.sym.cpp)
 FILTERED_SYM_FILES_O := $(FILTERED_SYM_FILES_CXX:.sym.cpp=.sym.o)
 
 # Patches can introduce new symbol names without changing the source .sym file.
-$(FILTERED_SYM_FILES): $(SOURCES) tools/filter_sym.py
-$(OBJECTS): $(wildcard include/core/*.h include/patching/*.h) | $(OBJECT_DIRS)
+HEADERS := $(wildcard include/core/*.h include/patching/*.h)
+$(FILTERED_SYM_FILES): $(SOURCES) $(HEADERS) tools/filter_sym.py
+$(OBJECTS): $(HEADERS) | $(OBJECT_DIRS)
 .SECONDARY: $(FILTERED_SYM_FILES)
 
 

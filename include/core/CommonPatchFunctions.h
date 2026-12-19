@@ -90,19 +90,6 @@ void writeFlagBit(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex, 
 /// Check if the specified bit based on bit index in the flag array from the base address is set.
 bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 
-/// Clear the destination event array and translate each set source bit with the release map.
-/// A destination ID of 0xffff drops the old flag and produces a warning.
-void remapEventFlags(SourceDest& sd, unsigned sourceBitCount, int destBytes,
-                     uint16_t (*mapId)(uint16_t));
-
-struct BillEvents {
-	unsigned neverMet, hiddenInEcruteak;
-};
-inline constexpr BillEvents BILL_V8_V9{1718, 1719}, BILL_V10_V11{1770, 1771};
-
-/// Recover Bill's unclaimed gift after the v7 entrance scene was removed.
-void restoreEcruteakBill(SaveBinary::Iterator& save, uint32_t events, BillEvents bill);
-
 /// Compute the weighted checksum of the 49-byte box record, masking the name high bits.
 uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 

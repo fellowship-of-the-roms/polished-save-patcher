@@ -1,13 +1,17 @@
 #pragma once
 
-#include <algorithm>
-#include <cstdint>
-#include <iterator>
-#include <limits>
+#include "CommonPatchFunctions.h"
+
+/// Bill's visibility flags in each destination layout.
+struct BillEvents {
+	unsigned neverMet, hiddenInEcruteak;
+};
+inline constexpr BillEvents BILL_V8_V9{1718, 1719}, BILL_V10_V11{1770, 1771};
 
 /// A consecutive run of old event IDs with consecutive destinations in the new ROM.
 struct EventFlagRange {
-	uint16_t firstSource, lastSource, firstDestination;
+	uint16_t firstSource, lastSource;
+	uint16_t firstDestination = firstSource; // Omit for an unchanged range.
 };
 
 /// These releases translate events one-to-one. A duplicated destination would
@@ -29,14 +33,27 @@ constexpr bool validEventRanges(const EventFlagRange (&ranges)[N], unsigned even
 	return true;
 }
 
-/// Translate one event through disjoint ranges sorted by source ID.
-/// Gaps, including retired events, return the historical 0xffff sentinel.
-template <std::size_t N>
-uint16_t mapEventFlag(const EventFlagRange (&ranges)[N], uint16_t source) {
-	const auto range = std::lower_bound(std::begin(ranges), std::end(ranges), source,
-		[](const EventFlagRange& entry, uint16_t id) { return entry.lastSource < id; });
-	if (range == std::end(ranges) || source < range->firstSource) {
-		return std::numeric_limits<uint16_t>::max();
+/// Rebuild wEventFlags from assigned ranges, including identity mappings.
+/// The final bit of the last byte is padding in all five layouts.
+template <auto& ranges>
+void remapEventFlags(SourceDest& sd, BillEvents bill) {
+	constexpr unsigned NUM_EVENTS = 2303;
+	static_assert(validEventRanges(ranges, NUM_EVENTS), "Overlapping or invalid event migration");
+	const auto source = sd.sourceSym.getPlayerDataAddress("wEventFlags");
+	const auto dest = sd.destSym.getPlayerDataAddress("wEventFlags");
+	clearDataBlock(sd, dest, sd.destSym.getPlayerDataAddress("wCurBox") - dest);
+	for (const auto& range : ranges) {
+		for (unsigned bit = range.firstSource; bit <= range.lastSource; ++bit) {
+			if (isFlagBitSet(sd.sourceSave, source, bit)) {
+				setFlagBit(sd.destSave, dest, range.firstDestination + bit - range.firstSource);
+			}
+		}
 	}
-	return range->firstDestination + (source - range->firstSource);
+
+	// Before visiting Ecruteak, v7 hid Bill in both locations. The scene that
+	// showed him no longer runs, even on saves upgraded by earlier patchers.
+	constexpr unsigned GOT_EEVEE = 84;
+	if (isFlagBitSet(sd.destSave, dest, bill.neverMet) && !isFlagBitSet(sd.destSave, dest, GOT_EEVEE)) {
+		clearFlagBit(sd.destSave, dest, bill.hiddenInEcruteak);
+	}
 }

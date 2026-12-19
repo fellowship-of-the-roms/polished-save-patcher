@@ -2,6 +2,7 @@
 #include "patching/SavedText.h"
 #include "patching/Version11Maps.h"
 #include "core/CommonPatchFunctions.h"
+#include "core/EventFlagRange.h"
 #include "core/SymbolDatabaseContents.h"
 #include "core/PokemonRecords.h"
 
@@ -39,11 +40,7 @@ constexpr unsigned FIREBREATHER_ASHES_EVENT = 2270;
 
 // Inclusive ranges retaining their v10 event IDs. Each comment identifies
 // the gap following that range in constants/event_flags.asm.
-struct EventRange {
-	unsigned first, last;
-};
-
-constexpr EventRange retainedEventRanges[] = {
+constexpr EventFlagRange retainedEventRanges[] = {
 	{0, 605},      // Underground switches and doors (converted below)
 	{621, 1728},   // Copycat 1–2
 	{1731, 1859},  // Fairy books
@@ -237,13 +234,8 @@ bool Migration::patchMapWarps() {
 /// Rebuild the event array from retained v10 flags, then derive changed story and puzzle state.
 void Migration::patchEvents() {
 	const auto events = player("wEventFlags");
-	clearDataBlock(output, events, player("wCurBox") - events);
-	for (const auto& [first, last] : retainedEventRanges) {
-		for (unsigned bit = first; bit <= last; ++bit) {
-			if (isFlagBitSet(input, events, bit)) setFlagBit(output, events, bit);
-		}
-	}
-	restoreEcruteakBill(output, events, BILL_V10_V11);
+	SourceDest sd{input, output, symbols, symbols}; // The event array kept its address.
+	remapEventFlags<retainedEventRanges>(sd, BILL_V10_V11);
 	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
 	writeFlagBit(output, events, BOULDERS_IN_CIANWOOD_GYM, isFlagBitSet(input, events, BEAT_CHUCK));
 	patchEusine(events);

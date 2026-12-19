@@ -470,8 +470,7 @@ void Migration::migrateScenesAndEvents() {
 	js_info <<  "Copy from [wE***LabSceneID, wEventFlags)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wElmsLabSceneID"), sym7.getPlayerDataAddress("wEventFlags") - sym7.getPlayerDataAddress("wElmsLabSceneID"));
 
-	remapEventFlags(sd, NUM_EVENTS, flag_array(NUM_EVENTS), mapV7EventFlagToV8);
-	restoreEcruteakBill(it8, sym8.getPlayerDataAddress("wEventFlags"), BILL_V8_V9);
+	migrateV7Events(sd);
 
 	// Initialize EVENT_CRYS_IN_NAVEL_ROCK
 	js_info << "Initialize EVENT_CRYS_IN_NAVEL_ROCK..." << std::endl;

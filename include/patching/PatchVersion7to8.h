@@ -15,7 +15,6 @@ namespace patchVersion7to8Namespace {
 	constexpr int OBJECT_LENGTH_V8 = 0x22;
 	constexpr int NUM_KEY_ITEMS_V7 = 30; // zero-based, ending at TYPE_CHART ($1d)
 	constexpr int NUM_APRICORNS = 0x07;
-	constexpr int NUM_EVENTS = 0x8ff;
 	constexpr int NUM_FRUIT_TREES_V7 = 0x23;
 	constexpr int CONTACT_LIST_SIZE_V7 = 30;
 	constexpr int NUM_PHONE_CONTACTS_V8 = 0x25;
@@ -43,7 +42,6 @@ namespace patchVersion7to8Namespace {
 	constexpr int BATTLETOWER_PARTYDATA_SIZE = 6;
 	constexpr int NUM_HOF_TEAMS_V8 = 10;
 	constexpr uint16_t INVALID_SPECIES = -1;
-	constexpr uint16_t INVALID_EVENT_FLAG = -1;
 	constexpr uint8_t MAGIKARP_V8 = 0x81;
 	constexpr uint8_t GYARADOS_V8 = 0x82;
 	constexpr uint8_t GYARADOS_RED_FORM_V7 = 0x11;
@@ -84,8 +82,8 @@ namespace patchVersion7to8Namespace {
 	/// Converts a version 7 item to a version 8 item.
 	uint8_t mapV7ItemToV8(uint8_t v7);
 
-	/// Converts a version 7 event flag to a version 8 event flag.
-	uint16_t mapV7EventFlagToV8(uint16_t v7);
+	/// Rebuild the v8 event array and restore pre-visit story defaults.
+	void migrateV7Events(SourceDest& sd);
 
 	/// An event location is a valid 0xff. A removed landmark has no destination.
 	std::optional<uint8_t> mapV7LandmarkToV8(uint8_t v7);
