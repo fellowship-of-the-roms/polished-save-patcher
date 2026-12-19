@@ -123,10 +123,16 @@ class PokemonTests(unittest.TestCase):
         result = self.patch()
         self.assertEqual(self.native(result), (0, 1 << 3))
         self.assertIn(SUDOWOODO, self.dex(result, "Caught"))
-        self.data[start + 10] ^= 1  # stale checksum
-        result = self.patch()
-        self.assertEqual(self.native(result), (0, 0))
-        self.assertNotIn(SUDOWOODO, self.dex(result, "Caught"))
+        # The PC rejects either an incorrect sum or a set padding bit. Neither
+        # may establish dex progress or be rewritten into a usable record.
+        for offset, damage in ((10, 1), (BOX_MON_SIZE - 1, 0x80)):
+            with self.subTest(offset=offset):
+                self.data[start + offset] ^= damage
+                result = self.patch()
+                self.assertEqual(self.native(result), (0, 0))
+                self.assertNotIn(SUDOWOODO, self.dex(result, "Caught"))
+                self.assertEqual(result[dest:dest + BOX_MON_SIZE], self.data[start:start + BOX_MON_SIZE])
+                self.data[start + offset] ^= damage
 
     def test_new_box_defaults_preserve_custom_boxes(self):
         custom = b"\x80\x81\x82\x53"

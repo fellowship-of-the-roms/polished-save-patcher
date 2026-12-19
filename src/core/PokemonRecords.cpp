@@ -32,16 +32,21 @@ void patchRoamers(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(
 	}
 }
 
-void repairPartyAndDayCare(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(uint8_t, FormFlags&)) {
+void patchStoredForms(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(uint8_t, FormFlags&)) {
 	SaveBinary::Iterator cursor(save, 0);
+	// A party member starts with the same breed_struct used by the Day Care.
 	const auto repair = [&](uint32_t address) {
 		auto mon = loadStruct<BreedMon>(cursor, address);
 		if (mon.species && edit(mon.species, mon.personality.form)) writeStruct(cursor, address, mon);
 	};
-	for (const auto name : {"wBreedMon1", "wBreedMon2"}) repair(symbols.getPokemonDataAddress(name));
+	for (const auto name : {"wBreedMon1", "wBreedMon2", "wLevelUpMon", "wContestMon"}) {
+		repair(symbols.getPokemonDataAddress(name));
+	}
 	const auto party = symbols.getPokemonDataAddress("wPartyMons");
 	for (unsigned slot = 0; slot < PARTY_LENGTH; ++slot) repair(party + slot * sizeof(PartyMon));
-	repair(symbols.getPokemonDataAddress("wContestMon"));
+	patchBoxRecords(save, symbols, [edit](BoxMon& mon) {
+		return mon.species && edit(mon.species, mon.personality.form);
+	});
 }
 
 } // namespace pokemon_record

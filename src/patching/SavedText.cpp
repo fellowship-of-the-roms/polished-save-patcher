@@ -105,7 +105,6 @@ void repairV7Stars(SaveBinary& save, const SymbolDatabase& symbols) {
 			repairStars(save, mon + offsetof(HallOfFameMon, nickname), sizeof(HallOfFameMon::nickname));
 	}
 	patchBoxRecords(save, symbols, [](BoxMon& mon) {
-		if (mon.ot[sizeof(mon.ot) - 1] & 0x80) return false; // Invalid checksum padding
 		const bool nickname = repairPackedStars(mon.nickname);
 		return repairPackedStars(mon.ot) || nickname;
 	});

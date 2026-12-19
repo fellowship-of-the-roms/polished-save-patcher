@@ -96,10 +96,10 @@ uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 /// Read the sixteen checksum bits embedded in the encoded names.
 uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 
-/// Compare the 16 checksum bits stored in the record.
+/// Check both the 16-bit sum and its zero padding bit, as the PC does on load.
 bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress);
 
-/// Store the sixteen checksum bits in the high bits of the first sixteen name bytes.
+/// Store the sixteen checksum bits and zero padding in the high bits of the names.
 void writeNewboxChecksum(SaveBinary& save, uint32_t startAddress);
 
 /// Read a packed record at address and leave the cursor just past its last byte.

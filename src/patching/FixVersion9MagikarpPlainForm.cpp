@@ -22,8 +22,7 @@ bool fixVersion9MagikarpPlainForm(SaveBinary& oldsave, SaveBinary& patchedsave) 
 	auto repair = SaveRepair::forVersion9(oldsave, patchedsave);
 	if (!repair.validate()) return false;
 
-	patchBoxRecords(repair.target, repair.symbols, [](BoxMon& mon) { return repairForm(mon.species, mon.personality.form); });
-	repairPartyAndDayCare(repair.target, repair.symbols, repairForm);
+	patchStoredForms(repair.target, repair.symbols, repairForm);
 	repair.finish();
 	return true;
 }

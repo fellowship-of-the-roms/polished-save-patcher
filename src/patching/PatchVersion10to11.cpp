@@ -150,17 +150,7 @@ void Migration::patchDexAndFly() {
 /// Convert every storage format that can hold a form, including inactive party slots.
 void Migration::patchPokemon() {
 	js_info << "Updating Arbok forms in the party, Day Care, boxes, and Hall of Fame..." << std::endl;
-	// Each party member starts with a breed_struct, also used by the Day Care.
-	const auto patchBreedMon = [&](uint32_t address) {
-		auto mon = loadStruct<BreedMon>(output, address);
-		if (patchArbok(mon.species, mon.personality.form)) writeStruct(output, address, mon);
-	};
-	for (unsigned i = 0; i < PARTY_LENGTH; ++i) {
-		patchBreedMon(pokemon("wPartyMon1") + i * sizeof(PartyMon));
-	}
-	for (const auto name : {"wBreedMon1", "wBreedMon2", "wLevelUpMon", "wContestMon"}) {
-		patchBreedMon(pokemon(name));
-	}
+	patchStoredForms(target, symbols, patchArbok);
 	patchRoamers(target, symbols, [](Roamer& mon) {
 		if (mon.species >= RAIKOU && mon.species <= SUICUNE) {
 			// Version 10 left the entire form byte uninitialized on these roamers.
@@ -179,10 +169,6 @@ void Migration::patchPokemon() {
 		} else continue;
 		writeStruct(output, address, grotto);
 	}
-	patchBoxRecords(target, symbols, [](BoxMon& mon) {
-		// v11 also requires the padding bit following the 16 checksum bits to be zero.
-		return !(mon.ot[sizeof(mon.ot) - 1] & 0x80) && patchArbok(mon.species, mon.personality.form);
-	});
 	for (auto address = sram("sHallOfFame"); address < sram("sHallOfFameEnd"); address += sizeof(HallOfFameTeam)) {
 		auto team = loadStruct<HallOfFameTeam>(output, address);
 		for (auto& mon : team.party) patchArbok(mon.species, mon.personality.form);

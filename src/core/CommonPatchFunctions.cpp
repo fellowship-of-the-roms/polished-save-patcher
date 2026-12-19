@@ -221,6 +221,8 @@ namespace {
 constexpr unsigned BOX_NAMES_OFFSET = offsetof(pokemon_record::BoxMon, nickname);
 constexpr unsigned CHECKSUM_BITS = std::numeric_limits<uint16_t>::digits;
 constexpr uint8_t NAME_DATA_MASK = 0x7f, CHECKSUM_BIT = 0x80;
+constexpr unsigned CHECKSUM_PADDING = BOX_NAMES_OFFSET + CHECKSUM_BITS;
+static_assert(CHECKSUM_PADDING + 1 == sizeof(pokemon_record::BoxMon));
 } // namespace
 
 uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress) {
@@ -244,6 +246,8 @@ uint16_t extractStoredNewboxChecksum(const SaveBinary& save, uint32_t startAddre
 }
 
 bool newboxChecksumMatches(const SaveBinary& save, uint32_t startAddress) {
+	// ChecksumTempMon compares all 17 high bits, including the zero after the sum.
+	if (save.getByte(startAddress + CHECKSUM_PADDING) & CHECKSUM_BIT) return false;
 	return calculateNewboxChecksum(save, startAddress) == extractStoredNewboxChecksum(save, startAddress);
 }
 
@@ -255,4 +259,6 @@ void writeNewboxChecksum(SaveBinary& save, uint32_t startAddress) {
 		const bool set = checksum & (1u << (CHECKSUM_BITS - 1 - bit));
 		save.setByte(address, name | (set ? CHECKSUM_BIT : 0));
 	}
+	const auto padding = startAddress + CHECKSUM_PADDING;
+	save.setByte(padding, save.getByte(padding) & NAME_DATA_MASK);
 }

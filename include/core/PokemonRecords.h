@@ -123,15 +123,14 @@ static_assert(offsetof(Roamer, personality) == 8 && offsetof(HallOfFameMon, pers
 static_assert(offsetof(BoxMon, nickname) == 32);
 
 /// Visit every checksummed record in all six box regions. When edit returns true,
-/// write the record and rebuild its embedded checksum. Each migration decides
-/// which species, form and padding values it accepts.
+/// write the record and rebuild its embedded checksum.
 void patchBoxRecords(SaveBinary& save, const SymbolDatabase& symbols, const std::function<bool(BoxMon&)>& edit);
 
 /// Visit the three saved roamers. Write back records changed by the version-specific repair.
 void patchRoamers(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(Roamer&));
 
-/// Apply a same-version form repair to the six party slots, both Day Care
-/// parents and the contest backup. Empty slots are skipped.
-void repairPartyAndDayCare(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(uint8_t, FormFlags&));
+/// Apply a form conversion to all party slots, Day Care records, the contest
+/// backup and valid boxed Pokémon. Roamers and Hall of Fame use other formats.
+void patchStoredForms(SaveBinary& save, const SymbolDatabase& symbols, bool (*edit)(uint8_t, FormFlags&));
 
 } // namespace pokemon_record
