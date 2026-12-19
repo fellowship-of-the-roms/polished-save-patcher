@@ -92,6 +92,25 @@ class ProgressTests(unittest.TestCase):
         first = self.player(8, "wPhoneList")
         self.assertEqual(result[first:first + 6], bytes((1, 0, 0, 0, 0x10, 0)))
 
+    def test_tower_scratch_space_and_permanent_records(self):
+        streaks = ("wBattleTowerCurStreak", "wBattleTowerTopStreak",
+                   "wBattleFactoryCurStreak", "wBattleFactoryTopStreak", "wBattlePoints")
+        for index, name in enumerate(streaks, 1):
+            pos = self.player(7, name)
+            self.data[pos:pos + 2] = bytes((index, 7 * index))
+        old = pokemon_save_address(self.layouts[7], "sBattleTower")
+        self.data[old:old + 35] = bytes(range(35))
+        end = pokemon_save_address(self.layouts[8], "sBT_OTMonParty3") + 6
+        self.data[end:end + 3] = b"end"
+        for version in (8, 11):
+            result = self.patch(version)
+            first = pokemon_save_address(self.layouts[version], "sBattleTowerChallengeState")
+            self.assertEqual(result[first:end], b"\0" + b"\xff" * (end - first - 1))
+            self.assertEqual(result[end:end + 3], b"end")
+            for index, name in enumerate(streaks, 1):
+                pos = self.player(version, name)
+                self.assertEqual(result[pos:pos + 2], bytes((index, 7 * index)))
+
     def test_counted_pockets_stop_before_the_next_field(self):
         for pocket in ("Items", "Medicine", "Balls", "Berries", "PCItems"):
             count = self.player(7, "wNum" + pocket)

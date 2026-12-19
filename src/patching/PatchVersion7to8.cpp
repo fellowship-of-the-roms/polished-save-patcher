@@ -261,9 +261,13 @@ void Migration::migrateRecordsAndOptions() {
 		copyDataBlock(sd, id + offset, sym8.getSRAMAddress("sLinkBattleRecord1ID") + offset, sizeof(uint16_t));
 	}
 
-	// copy from [sBattleTowerChallengeState, sBT_OTMonParty3 + BATTLETOWER_PARTYDATA_SIZE]
-	js_info << "Copying from [sBattleTowerChallengeState, sBT_OTMonParty3 + BATTLETOWER_PARTYDATA_SIZE]" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sBattleTowerChallengeState"), sym8.getSRAMAddress("sBattleTowerChallengeState"), sym7.getSRAMAddress("sBT_OTMonParty3") + BATTLETOWER_PARTYDATA_SIZE + 1 - sym7.getSRAMAddress("sBattleTowerChallengeState"));
+	// A Center save has no active challenge. v8 removed two padding bytes
+	// and replaced all four rental tiers. BeginChallenge builds fresh teams.
+	// The four streaks and Battle Points live separately in player data.
+	const auto tower = sym8.getSRAMAddress("sBattleTower");
+	const auto towerEnd = sym8.getSRAMAddress("sBT_OTMonParty3") + BATTLETOWER_PARTYDATA_SIZE;
+	it8.setByte(sym8.getSRAMAddress("sBattleTowerChallengeState"), 0);
+	fillDataBlock(sd, tower, towerEnd - tower, 0xff);
 
 	// copy from [sPartyMail, sSaveVersion)
 	js_info << "Copying from [sPartyMail, sSaveVersion)" << std::endl;
