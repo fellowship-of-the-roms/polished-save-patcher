@@ -10,7 +10,7 @@ on:
 # One place to change version/tag info.
 env:
   PRE_RELEASE_TAG: "do-not-checkout"
-  PRE_RELEASE_NAME: "1.2.1-beta"
+  PRE_RELEASE_NAME: "1.2.2-beta"
 
 jobs:
   verify-regression-saves:
@@ -60,6 +60,7 @@ jobs:
           echo "Building project for commit: $COMMIT_MESSAGE"
           source ./emsdk/emsdk_env.sh
           make release
+          node tests/test_web.mjs
 
       - name: Prune build directory (remove intermediates)
         run: |

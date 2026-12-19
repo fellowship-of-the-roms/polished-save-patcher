@@ -1,0 +1,129 @@
+// Exercise the page and the built WebAssembly module without network access or npm dependencies.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import vm from 'node:vm';
+
+const read = path => readFileSync(new URL(path, import.meta.url));
+const fixture = v => read(`verified-saves/MrKat-Save/v${v}/${v === 7 ? 'Polished Crystal' : 'patched_save'}.sav`);
+const build = name => read('../build/' + name);
+const downloads = [];
+const blobs = new Map();
+const readers = [];
+
+// Only the controls used by the page are needed. Keep file reads pending to
+// simulate a second selection or reset before the first read completes.
+class Element {
+	files = [];
+	style = {};
+	dataset = {};
+	children = [];
+	classList = { add() {}, remove() {} };
+	set value(v) { this._value = v; if (!v) this.files = []; }
+	get value() { return this._value; }
+	get selectedOptions() { return this.children.slice(0, 1); }
+	setAttribute(key, value) { this.dataset[key.replace('data-', '')] = String(value); }
+	addEventListener(type, handler) { this['on' + type] = handler; }
+	replaceChildren() { this.children = []; }
+	appendChild(child) { this.children.push(child); }
+	querySelector() { return new Element(); }
+	click() { downloads.push([this.download, blobs.get(this.href)]); }
+}
+const controls = new Map();
+function control(id) {
+	if (!controls.has(id)) controls.set(id, new Element());
+	return controls.get(id);
+}
+const input = control('oldSave');
+const target = control('targetVersion');
+const manual = control('manualDownloadButton');
+function select(version, name = 'player.srm') {
+	const data = fixture(version);
+	input.files = [{ name, size: data.length, data }];
+	input.onchange();
+}
+const document = {
+	body: new Element(), currentScript: { src: 'https://localhost/polished_save_patcher.js' },
+	getElementById: control, querySelector: control, createElement: () => new Element()
+};
+const page = vm.createContext({
+	document, console, TextEncoder, TextDecoder, setTimeout, clearTimeout, performance, Blob,
+	URL: class extends URL {
+		static createObjectURL(blob) { const url = super.createObjectURL(blob); blobs.set(url, blob); return url; }
+		static revokeObjectURL(url) { blobs.delete(url); super.revokeObjectURL(url); }
+	},
+	FileReader: class {
+		readAsArrayBuffer(file) { readers.push(() => this.onload({ target: { result: file.data } })); }
+	}
+});
+page.window = page;
+for (const [, script] of build('index.html').toString().matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+	vm.runInContext(script, page);
+}
+select(7); // The file picker can finish before WebAssembly loads.
+assert.equal(control('patchButton').disabled, true);
+assert.equal(readers.length, 0);
+const module = page.Module;
+module.wasmBinary = build('polished_save_patcher.wasm');
+const ready = new Promise((resolve, reject) => {
+	const initialized = module.onRuntimeInitialized;
+	module.onRuntimeInitialized = () => { initialized(); resolve(); };
+	module.onAbort = reject;
+});
+vm.runInContext(build('polished_save_patcher.js').toString(), page, { filename: 'patcher.js' });
+await ready;
+readers.shift()();
+assert.deepEqual(target.children.map(o => o.value), ['10', '9', '8']);
+page.patchSave();
+await delay(5);
+assert.equal(downloads.length, 1);
+assert.equal(downloads[0][0], 'patched_save.srm');
+assert.deepEqual(Buffer.from(await downloads[0][1].arrayBuffer()), fixture(10));
+assert.equal(manual.disabled, false);
+
+select(9);
+assert.equal(manual.disabled, true);
+assert.equal(blobs.size, 0);
+page.manualDownload();
+select(10);
+readers.pop()();
+readers.pop()(); // The late v9 read must not replace v10.
+assert.equal(target.disabled, true);
+control('advancedToggle').checked = true;
+page.toggleAdvancedMode();
+assert.equal(target.disabled, true);
+assert.equal(control('testingWarning').hidden, true);
+select(8);
+readers.pop()();
+page.patchSave();
+control('resetButton').onclick();
+await delay(5);
+assert.equal(downloads.length, 1);
+assert.equal(control('patchButton').disabled, true);
+assert.equal(module.FS.analyzePath('/old_save.sav').exists, false);
+
+// Exercise the public bindings directly, including the six one-off repairs.
+function checkCopies(result, version) {
+	const symbols = read(`../resources/version${version}/version${version}.sym`).toString();
+	function address(name) {
+		const [, bank, address] = symbols.match(new RegExp(`^([a-f0-9]+):([a-f0-9]+) ${name}$`, 'mi'));
+		return parseInt(bank, 16) * 0x2000 + parseInt(address, 16) - 0xa000;
+	}
+	const [primary, backup] = ['s', 'sBackup'].map(prefix => {
+		const data = result.subarray(address(prefix + 'GameData'), address(prefix + 'GameDataEnd'));
+		const sum = data.reduce((total, byte) => total + byte, 0) & 0xffff;
+		assert.equal(result.readUInt16LE(address(prefix + 'Checksum')), sum);
+		return data;
+	});
+	assert.deepEqual(primary, backup);
+}
+for (const [version, type] of [[7, 0], [8, 1], [9, 2], [9, 3], [9, 4], [9, 5], [9, 6]]) {
+	const dest = type ? version : 11;
+	module.FS.writeFile('/in.sav', fixture(version));
+	assert.equal(module.patch_save_js('/in.sav', '/out.sav', dest, type).success, true);
+	const result = Buffer.from(module.FS.readFile('/out.sav'));
+	assert.equal(module.get_save_version('/out.sav'), dest);
+	checkCopies(result, dest);
+	assert.equal(module.patch_save_js('/in.sav', '/', dest, type).success, false);
+}
+console.log('WebAssembly, download lifecycle, target visibility and repairs passed.');

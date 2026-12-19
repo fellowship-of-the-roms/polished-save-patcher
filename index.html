@@ -3,13 +3,12 @@
 <head>
 	<title>Polished Crystal Save Patcher</title>
 	<script>
-		const toolVersion = "1.2.1";
+		const toolVersion = "1.2.2";
 	</script>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<meta name="tool-version" content="">
 	<link rel="stylesheet" href="styles.css">
-	<script src="polished_save_patcher.js"></script>
 </head>
 <body>
 	<div class="container">
@@ -127,6 +126,7 @@
 		document.getElementById('manualDownloadButton').disabled = true;
 
 		let patchedBlobUrl = null;
+		let moduleReady = false;
 		let logMessages = [];
 		let currentSaveVersion = 0;
 		let testingUnlocked = false;
@@ -178,6 +178,7 @@
 		}
 
 		function updateTargetVersionOptions(saveVersion) {
+			clearDownload();
 			const targetSelect = document.getElementById('targetVersion');
 			targetSelect.replaceChildren();
 			const patches = availablePatches(saveVersion);
@@ -191,6 +192,15 @@
 			targetSelect.disabled = !patches.length;
 			document.getElementById('patchButton').disabled = !patches.length;
 		}
+
+		// A manual download belongs only to the input and patch that created it.
+		function clearDownload() {
+			if (patchedBlobUrl) URL.revokeObjectURL(patchedBlobUrl);
+			patchedBlobUrl = null;
+			document.getElementById('manualDownloadButton').disabled = true;
+		}
+
+		document.getElementById('targetVersion').addEventListener('change', clearDownload);
 
 		function toggleAdvancedMode() {
 			const advanced = document.getElementById('advancedToggle').checked;
@@ -263,17 +273,25 @@
 		}
 
 		// ----- MODULE INITIALIZATION -----
-		if (typeof Module !== 'undefined') {
-			Module.onRuntimeInitialized = onModuleInitialized;
-		} else {
-			window.addEventListener('load', function () {
-				Module.onRuntimeInitialized = onModuleInitialized;
-			});
+		// Set callbacks before loading the generated script, even on a warm cache.
+		var Module = {
+			noInitialRun: true,
+			onRuntimeInitialized: onModuleInitialized,
+			onAbort: moduleFailed
+		};
+
+		function moduleFailed() {
+			moduleReady = false;
+			currentSaveVersion = 0;
+			updateTargetVersionOptions(0);
+			updateIndicator('The patcher could not load. Reload the page and try again.', 'error');
 		}
 
 		function onModuleInitialized() {
+			moduleReady = true;
 			logMessage('Module initialized successfully.');
 			updateIndicator('Ready to patch.', 'info');
+			if (oldSaveInput.files.length) uploadSave();
 		}
 
 		// ----- UPLOAD AND PATCH FUNCTIONS -----
@@ -284,25 +302,23 @@
 				return;
 			}
 
-			currentSaveVersion = 0;
-			updateTargetVersionOptions(currentSaveVersion);
+			if (!moduleReady) return;
 			const reader = new FileReader();
 			logMessage('Loading save file...');
 			updateIndicator('Loading save file...', 'info');
+			reader.onerror = function () {
+				if (oldSaveInput.files[0] !== oldSaveFile) return;
+				logMessage('Could not read the selected file.', 'error');
+				updateIndicator('Could not read the selected file.', 'error');
+			};
 			reader.onload = function (event) {
-				if (document.getElementById('oldSave').files[0] !== oldSaveFile) return;
-				const data = new Uint8Array(event.target.result);
-				if (typeof FS === 'undefined') {
-					logMessage('File system not initialized.', 'error');
-					updateIndicator('File system not initialized.', 'error');
-					return;
-				}
-				FS.writeFile('/old_save.sav', data);
+				if (oldSaveInput.files[0] !== oldSaveFile || !moduleReady) return;
 				try {
+					Module.FS.writeFile('/old_save.sav', new Uint8Array(event.target.result));
 					logMessage('Checking save file version...');
 					updateIndicator('Checking save file version...', 'info');
 					const saveVersion = Module.get_save_version('/old_save.sav');
-					if (saveVersion) {
+					if (saveVersion >= 7 && saveVersion <= 11) {
 						const versionMap = {
 							7: '3.0.0-beta',
 							8: '3.0.0',
@@ -320,11 +336,10 @@
 						logMessage('Save file uploaded successfully. Version: ' + versionDisplay);
 						updateIndicator('Save file uploaded successfully.', 'success');
 					} else {
-						document.getElementById('currentVersion').textContent = 'Invalid save file.';
-						document.getElementById('patchButton').disabled = true;
-						document.getElementById('targetVersion').disabled = true;
-						logMessage('Invalid save file.', 'error');
-						updateIndicator('Invalid save file.', 'error');
+						const message = saveVersion ? 'Unsupported save version ' + saveVersion + '.' : 'Invalid save file.';
+						document.getElementById('currentVersion').textContent = message;
+						logMessage(message, 'error');
+						updateIndicator(message, 'error');
 					}
 				} catch (e) {
 					document.getElementById('currentVersion').textContent = 'Error reading save file.';
@@ -357,17 +372,15 @@
 			logMessages = [];
 			updateIndicator('Patching in progress...', 'info');
 			patchButton.disabled = true;
-			manualDownloadButton.disabled = true;
+			clearDownload();
 			document.body.style.cursor = 'wait';
 
 			const oldSavePath = '/old_save.sav';
 			const newSavePath = '/new_save.sav';
-			if (FS.analyzePath(newSavePath).exists) {
-				FS.unlink(newSavePath);
-			}
-
 			setTimeout(function () {
 				try {
+					if (oldSaveInput.files[0] !== oldSaveFile || targetSelect.selectedOptions[0] !== selected) return;
+					if (Module.FS.analyzePath(newSavePath).exists) Module.FS.unlink(newSavePath);
 					if (patch === testingPatch) {
 						if (!testingUnlocked) return;
 						logMessage(document.getElementById('testingWarning').textContent, 'warning');
@@ -375,11 +388,8 @@
 					logMessage('Patching save file...');
 					const result = Module.patch_save_js(oldSavePath, newSavePath, Number(patch.targetVersion), patch.devType);
 					if (result.success) {
-						const patchedData = FS.readFile(newSavePath, { encoding: 'binary', flags: 'r' });
+						const patchedData = Module.FS.readFile(newSavePath, { encoding: 'binary', flags: 'r' });
 						if (patchedData) {
-							if (patchedBlobUrl) {
-								URL.revokeObjectURL(patchedBlobUrl);
-							}
 							const blob = new Blob([patchedData], { type: 'application/octet-stream' });
 							patchedBlobUrl = URL.createObjectURL(blob);
 							const a = document.createElement('a');
@@ -444,7 +454,11 @@
 			document.getElementById('manualDownloadButton').disabled = true;
 			document.getElementById('targetVersion').disabled = true;
 			logMessages = [];
-			patchedBlobUrl = null;
+			if (moduleReady) {
+				for (const path of ['/old_save.sav', '/new_save.sav']) {
+					if (Module.FS.analyzePath(path).exists) Module.FS.unlink(path);
+				}
+			}
 		});
 
 		// ----- DRAG AND DROP FUNCTIONALITY -----
@@ -480,6 +494,9 @@
 		});
 
 		oldSaveInput.addEventListener('change', () => {
+			currentSaveVersion = 0;
+			document.getElementById('currentVersion').textContent = '';
+			updateTargetVersionOptions(0);
 			if (oldSaveInput.files.length > 0) {
 				const file = oldSaveInput.files[0];
 				const sanitizedFileName = file.name
@@ -500,8 +517,10 @@
 			} else {
 				dropZone.querySelector('p').textContent = 'Drag and drop your save file here, or click to select.';
 				fileDetails.innerHTML = '';
+				if (moduleReady) updateIndicator('Ready to patch.', 'info');
 			}
 		});
 	</script>
+	<script src="polished_save_patcher.js" onerror="moduleFailed()"></script>
 </body>
 </html>
