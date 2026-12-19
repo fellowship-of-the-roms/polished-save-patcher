@@ -1,4 +1,4 @@
-"""Check the offline event table tools against RGBDS layout edge cases."""
+"""Check the ROM table tools against RGBDS layout edge cases."""
 
 import sys
 import unittest
@@ -8,7 +8,24 @@ from save_data import ROOT
 sys.path.insert(0, str(ROOT / "tools"))
 from event_flags import parse_event_flags
 from map_events import matching_ranges
+from rom_source import maps
 from unused_events import unused_events
+
+
+class MapToolTests(unittest.TestCase):
+    def test_maps_use_one_based_group_and_map_numbers(self):
+        source = """MACRO map_const
+        ENDM
+        newgroup
+        map_const A, 4, 4
+        ; map_const REMOVED, 3, 2
+        map_const B, 2, 3
+        newgroup ; test
+        map_const C, 2, 2"""
+        self.assertEqual(maps(source), {"A": (1, 1), "B": (1, 2), "C": (2, 1)})
+        for invalid in ("map_const M, 1, 2", source + "\nmap_const B, 2, 2", source + "\nmap_const"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                maps(invalid)
 
 
 class EventToolTests(unittest.TestCase):

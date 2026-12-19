@@ -1,12 +1,10 @@
 """Read Polished Crystal event layouts without inferring allocation from comments."""
 
 import re
-import subprocess
-import tempfile
-from pathlib import Path
+
+from rom_source import read
 
 
-UPSTREAM = "https://github.com/Rangi42/polishedcrystal.git"
 EVENT_PATH = "constants/event_flags.asm"
 
 
@@ -51,12 +49,4 @@ def parse_event_flags(source):
 
 def load_events(revision, repo=None):
     """Read a local revision, or fetch just the requested revision in a temporary repo."""
-    if repo is None:
-        with tempfile.TemporaryDirectory() as tmp:
-            subprocess.run(["git", "init", "-q", tmp], check=True)
-            subprocess.run(["git", "-C", tmp, "fetch", "-q", "--no-tags", "--depth=1",
-                            "--", UPSTREAM, revision], check=True)
-            return load_events("FETCH_HEAD", Path(tmp))
-    return parse_event_flags(subprocess.check_output(
-        ["git", "-C", str(repo), "show", "--end-of-options", f"{revision}:{EVENT_PATH}"],
-        text=True, encoding="utf-8"))
+    return parse_event_flags(read(repo, revision, EVENT_PATH))

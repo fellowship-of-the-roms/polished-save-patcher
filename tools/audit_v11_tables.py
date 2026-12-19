@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 
 from event_flags import load_events
-from generate_v11_maps import OLD_REV, NEW_REV, generate, read
+from generate_v11_maps import OLD_REV, NEW_REV, generate
+from rom_source import read
 
 
 def check_event_table(repo):

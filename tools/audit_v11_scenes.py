@@ -15,7 +15,8 @@ import tarfile
 from collections import Counter
 from pathlib import Path
 
-from generate_v11_maps import OLD_REV, NEW_REV, RENAMES, read
+from generate_v11_maps import OLD_REV, NEW_REV, RENAMES
+from rom_source import read
 
 
 def sources(repo, rev):

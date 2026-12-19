@@ -6,9 +6,10 @@ No checkout or network access is needed; both commits must exist locally.
 """
 
 import re
-import subprocess
 import sys
 from pathlib import Path
+
+from rom_source import maps, read
 
 OLD_REV = "3fa43192379df5c3e7b09a08e4d5d79af4f02f42"  # v3.2.3
 NEW_REV = "1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082"  # audited master, SAVE_VERSION 11
@@ -35,26 +36,6 @@ RENAMES = {
     "SAFARI_ZONE_WEST_REST_HOUSE_1": "SAFARI_ZONE_WEST_REST_HOUSE",
     "SAFARI_ZONE_WEST_REST_HOUSE_2": "SAFARI_ZONE_WEST_SECRET_HOUSE",
 }
-
-
-def read(repo, rev, path):
-    return subprocess.check_output(
-        ["git", "-C", str(repo), "show", f"{rev}:{path}"], text=True
-    )
-
-
-def maps(source):
-    group = number = 0
-    result = {}
-    for line in source.splitlines():
-        if re.match(r"\s+newgroup\b", line):
-            group += 1
-            number = 0
-        match = re.match(r"\s+map_const\s+(\w+),", line)
-        if match:
-            number += 1
-            result[match[1]] = (group, number)
-    return result
 
 
 def generate(repo):
