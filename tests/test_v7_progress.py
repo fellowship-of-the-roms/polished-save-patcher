@@ -1,11 +1,8 @@
 """Exercise v7 progress bits and counters that overlap different fields in v8."""
 
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, address, fixture, layout_for, sign_game_data
+from save_data import address, convert, fixture, layout_for, sign_game_data
 
 
 class ProgressTests(unittest.TestCase):
@@ -21,14 +18,7 @@ class ProgressTests(unittest.TestCase):
 
     def patch(self, version=8, success=True):
         sign_game_data(self.data, self.layouts[7])
-        with tempfile.TemporaryDirectory() as temp:
-            src, dst = Path(temp) / "source.sav", Path(temp) / "target.sav"
-            src.write_bytes(self.data)
-            run = subprocess.run([DEFAULT_PATCHER, src, dst, str(version)], capture_output=True)
-            self.assertEqual(run.returncode == 0, success, run.stderr)
-            self.assertEqual(dst.exists(), success)
-            if success:
-                return dst.read_bytes()
+        return convert(self.data, version, success=success)
 
     def test_misty_and_surge_have_independent_rewards(self):
         def flag(data, version, bit):

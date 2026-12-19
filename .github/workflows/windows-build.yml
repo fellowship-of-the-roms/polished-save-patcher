@@ -43,17 +43,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup MSYS2 (MinGW toolchain)
+      - name: Setup MSYS2 (UCRT64)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-make
-            mingw-w64-x86_64-python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-python
 
-      - name: Build CLI version
+      - name: Build CLI and verify save migrations
         shell: msys2 {0}
-        run: |
-          mingw32-make -j4 CLI_VERSION=1
+        run: mingw32-make test

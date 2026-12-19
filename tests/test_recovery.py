@@ -25,18 +25,11 @@ class RecoveryTests(unittest.TestCase):
                 with self.subTest(source=source, target=target):
                     result = convert(data, target)
                     layout = self.layouts[target]
-                    version = address(layout, "sSaveVersion")
-                    self.assertEqual(result[version:version + 2], target.to_bytes(2, "big"))
-                    copies = []
-                    for prefix in ("s", "sBackup"):
-                        start = address(layout, prefix + "GameData")
-                        end = address(layout, prefix + "GameDataEnd")
-                        checksum = address(layout, prefix + "Checksum")
-                        copies.append(result[start:end])
-                        stored = int.from_bytes(result[checksum:checksum + 2], "little")
-                        self.assertEqual(stored, sum(copies[-1]) & 0xffff)
-                    self.assertEqual(*copies)
-                    self.assertEqual(result[0x8000:], data[0x8000:])  # emulator RTC trailer
+                    # Both copies start with the player ID. A pair of identical
+                    # checksummed copies of the stale ID would still be wrong.
+                    original = address(old, "wPlayerID")
+                    recovery = address(layout, "sBackupGameData")
+                    self.assertEqual(result[recovery:recovery + 2], data[original:original + 2])
 
     def field(self, version, name):
         return address(self.layouts[version], name)

@@ -7,13 +7,11 @@ Run after building the CLI: python3 tests/test_version11.py [patcher-path]
 """
 
 import re
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, ROOT, address, box_checksum, fixture, layout_for, sign_box, sign_game_data
+from save_data import DEFAULT_PATCHER, ROOT, address, box_checksum, convert, fixture, layout_for, sign_box, sign_game_data
 
 
 PATCHER = DEFAULT_PATCHER
@@ -125,33 +123,7 @@ class Version11Tests(unittest.TestCase):
         return fixture(10)
 
     def patch(self, data, target="11", success=True):
-        with tempfile.TemporaryDirectory() as directory:
-            source, output = Path(directory) / "in.sav", Path(directory) / "out.sav"
-            source.write_bytes(data)
-            args = [str(PATCHER), str(source), str(output)]
-            if target is not None:
-                args.append(target)
-            result = subprocess.run(args, capture_output=True, text=True)
-            logs = result.stdout + result.stderr
-            self.assertEqual(result.returncode == 0, success, logs)
-            self.assertEqual(source.read_bytes(), data, "Input was modified")
-            if not success:
-                self.assertFalse(output.exists(), logs)
-                return None
-            self.assertNotIn("error:", logs.lower(), logs)
-            patched = output.read_bytes()
-            self.assertEqual(len(patched), len(data))
-            self.assertEqual(patched[0x8000:], data[0x8000:], "RTC/emulator trailer changed")
-            self.assertEqual(int.from_bytes(patched[saved("sSaveVersion"):saved("sSaveVersion") + 2], "big"), 11)
-            for base, end, checksum in (
-                ("sGameData", "sGameDataEnd", "sChecksum"),
-                ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum"),
-            ):
-                self.assertEqual(sum(patched[saved(base):saved(end)]) & 0xffff,
-                                 int.from_bytes(patched[saved(checksum):saved(checksum) + 2], "little"))
-            self.assertEqual(patched[saved("sGameData"):saved("sGameDataEnd")],
-                             patched[saved("sBackupGameData"):saved("sBackupGameDataEnd")])
-            return patched
+        return convert(data, target, PATCHER, success=success)
 
     def test_all_existing_versions_chain_to_11(self):
         for player in (ROOT / "tests/verified-saves").iterdir():
@@ -377,7 +349,7 @@ class Version11Tests(unittest.TestCase):
 
     def test_map_translation_all_changed_pairs_and_sentinels(self):
         # Generated map table is source-derived, not the C++ translation logic.
-        header = (ROOT / "include/patching/Version11Maps.h").read_text().split("struct CenterWarp")[0]
+        header = (ROOT / "include/patching/Version11Maps.h").read_text(encoding="utf-8").split("struct CenterWarp")[0]
         changes = [tuple(map(int, row)) for row in re.findall(r"\{(\d+), (\d+), (\d+), (\d+)\}", header)]
         changes += [(0, 0, 0, 0), (255, 255, 255, 255), (1, 1, 1, 1)]
         # Upstream #1403 renamed Route 16 South to Route 17 North in place.

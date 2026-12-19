@@ -151,13 +151,15 @@ You can either build natively on Linux/macOS or use Windows with Emscripten. If 
 
 ## Development and regression checks
 
-Run these commands from the repository root with Python 3 and a C++17 toolchain. The web build needs an active Emscripten environment. Its offline tests use Node.js 18 or newer for the built-in `Response` and `Blob` APIs.
+Run these commands from the repository root with Python 3.10 or newer and a C++17 toolchain. The web build needs an active Emscripten environment. Its offline tests use Node.js 18 or newer for the built-in `Response` and `Blob` APIs.
 
 ```sh
 make test
 make release
 node tests/test_web.mjs
 ```
+
+For native Windows tests, run `mingw32-make test` in an MSYS2 UCRT64 shell with the UCRT64 builds of GCC, Make and Python. The same test runner finds the native executable on each platform and uses temporary copies of the inputs.
 
 - `make test` builds the CLI, checks every case in [the fixture manifest](tests/verified_save_manifest.json) byte for byte and runs the Python regression suite. Use `make test-verified-saves` for just the fixture comparisons or `make test-v11` for the latest migration.
 - The two v7 inputs in `tests/verified-saves` are original saves. The v8–v10 expected outputs include corrections to the historical migrations. The v11 tests use these families and synthetic boundary cases for both save copies, RTC trailers, options, maps, scenes, events, forms, facilities and invalid input.

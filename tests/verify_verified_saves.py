@@ -2,31 +2,30 @@
 
 import argparse
 import json
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+from save_data import DEFAULT_PATCHER, ROOT, convert
 
 
 def parse_args() -> argparse.Namespace:
-    repo_root = Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(description="Verify human-verified patched saves against the CLI patcher.")
+    parser = argparse.ArgumentParser(description="Compare CLI output with the expected patched saves.")
     parser.add_argument(
         "--patcher",
         type=Path,
-        default=repo_root / "build" / "polished_save_patcher",
+        default=DEFAULT_PATCHER,
         help="Path to the CLI patcher binary.",
     )
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=repo_root / "tests" / "verified_save_manifest.json",
+        default=ROOT / "tests" / "verified_save_manifest.json",
         help="Path to the verified save manifest JSON file.",
     )
     parser.add_argument(
         "--repo-root",
         type=Path,
-        default=repo_root,
+        default=ROOT,
         help="Repository root used to resolve manifest paths.",
     )
     return parser.parse_args()
@@ -45,38 +44,17 @@ def run_case(case: dict[str, object], patcher: Path, repo_root: Path) -> None:
     case_name = str(case["name"])
     input_path = repo_root / str(case["input"])
     expected_path = repo_root / str(case["expected"])
-    target_version = str(case["target_version"])
-
-    with tempfile.TemporaryDirectory(prefix="verified-save-verify-") as temp_dir:
-        output_path = Path(temp_dir) / "patched_save.sav"
-        completed = subprocess.run(
-            [str(patcher), str(input_path), str(output_path), target_version],
-            capture_output=True,
-            text=True,
-            check=False,
+    expected = expected_path.read_bytes()
+    try:
+        actual = convert(input_path.read_bytes(), case["target_version"], patcher)
+    except AssertionError as error:
+        raise AssertionError(f"{case_name}: {error}") from error
+    if expected != actual:
+        raise AssertionError(
+            f"{case_name}: output mismatch at offset {first_diff_offset(expected, actual)}\n"
+            f"input={input_path}\nexpected={expected_path}\n"
+            f"expected_size={len(expected)} actual_size={len(actual)}"
         )
-
-        if completed.returncode != 0:
-            raise AssertionError(
-                f"{case_name}: patcher exited with {completed.returncode}\n"
-                f"stdout:\n{completed.stdout}\n"
-                f"stderr:\n{completed.stderr}"
-            )
-
-        if not output_path.exists():
-            raise AssertionError(f"{case_name}: patcher did not produce {output_path}")
-
-        expected_bytes = expected_path.read_bytes()
-        actual_bytes = output_path.read_bytes()
-        if expected_bytes != actual_bytes:
-            diff_offset = first_diff_offset(expected_bytes, actual_bytes)
-            raise AssertionError(
-                f"{case_name}: output mismatch at offset {diff_offset}\n"
-                f"input={input_path}\n"
-                f"expected={expected_path}\n"
-                f"actual={output_path}\n"
-                f"expected_size={len(expected_bytes)} actual_size={len(actual_bytes)}"
-            )
 
 
 def main() -> int:
@@ -102,7 +80,7 @@ def main() -> int:
         run_case(case, patcher, repo_root)
         print(f"PASS {case['name']}")
 
-    print(f"Verified {len(cases)} verified save cases.")
+    print(f"Verified {len(cases)} save cases.")
     return 0
 
 

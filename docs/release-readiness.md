@@ -59,8 +59,9 @@ The [reproducible checks](../README.md#development-and-regression-checks) use th
 
 | Check | Result |
 | --- | --- |
-| CLI and web | 12 expected-output comparisons and 68 Python tests passed. The Node suite exercised the optimized WebAssembly build, all six special repairs and the web controls. In an additional matrix of 114 inputs, 279 native and web outputs matched byte for byte and repeated upgrades were rejected. |
+| CLI and web | 12 expected-output comparisons and 68 Python tests passed on Linux and native Windows (UCRT64). The Node suite exercised the optimized WebAssembly build, all six special repairs and the web controls. In an additional matrix of 114 inputs, 279 native and web outputs matched byte for byte and repeated upgrades were rejected. |
 | Error paths | The native suite also passed under AddressSanitizer and UndefinedBehaviorSanitizer. A further 256 generated inputs yielded 640 direct versus staged comparisons. Six deliberately inconsistent symbol layouts were rejected. |
+| Test controls | The shared CLI runner detected all 16 deliberately damaged outputs across v8–v11, including stale backups with valid checksums. It also detected the original v7→8 recovery bug on a fixture with the previous patcher. |
 | Events | All 2,304 stored bits at each of the four steps matched the source-based expectations under 14 patterns, including padding and unassigned slots. The same audit detected an incorrect mapping in the previous patcher. |
 | Maps and facilities | Compared 3,021 map declarations across five revisions. Checked 613 maps and 2,089 warps per current ROM variant, 105 scene bindings and scripts in 115 maps. Verified all 432 old facility sets and 134 trainer indices. One Raichu ability differs in the new ROM. |
 | vibeEmu movement | 99 saves written through the game across v7–v10. All 690 Center exit checks passed, including normal and forced recovery loads, all later targets and Faithful v11. Another 60 checks covered six Shamouti starting positions. |

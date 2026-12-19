@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, ROOT
+from save_data import DEFAULT_PATCHER, DEFAULT_TARGET, SRAM_SIZE, fixture
 
 
 class CommandLineTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class CommandLineTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.folder = Path(directory.name)
-        self.original = (ROOT / "tests/verified-saves/MrKat-Save/v10/patched_save.sav").read_bytes()
+        self.original = fixture(10)
         self.src, self.dst = self.folder / "input.sav", self.folder / "output.sav"
         self.src.write_bytes(self.original)
 
@@ -29,7 +29,7 @@ class CommandLineTests(unittest.TestCase):
             self.reject(self.src, self.dst, *args)
         for src in (self.folder / "missing", self.folder):
             self.reject(src, self.dst)
-        self.src.write_bytes(self.original[:32767])
+        self.src.write_bytes(self.original[:SRAM_SIZE - 1])
         self.reject(self.src, self.dst)
         self.assertEqual(self.dst.read_bytes(), b"previous output")
 
@@ -49,7 +49,7 @@ class CommandLineTests(unittest.TestCase):
     def test_default_target_and_explicit_target_are_identical(self):
         other = self.folder / "output with spaces.srm"
         subprocess.run([DEFAULT_PATCHER, self.src, self.dst], capture_output=True, check=True)
-        subprocess.run([DEFAULT_PATCHER, self.src, other, "11"], capture_output=True, check=True)
+        subprocess.run([DEFAULT_PATCHER, self.src, other, str(DEFAULT_TARGET)], capture_output=True, check=True)
         self.assertEqual(self.dst.read_bytes(), other.read_bytes())
         self.assertEqual(self.src.read_bytes(), self.original)
 
