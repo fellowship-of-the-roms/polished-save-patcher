@@ -1,11 +1,8 @@
 """Check which v7 Pokémon records establish form history and native catches."""
 
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from save_data import BOX_MON_SIZE, DEFAULT_PATCHER, ROOT, pokemon_save_address, sign_box, sign_game_data, symbols
+from save_data import BOX_MON_SIZE, address, convert, fixture, layout_for, sign_box, sign_game_data
 
 
 RAIKOU, ENTEI, LUGIA = 243, 244, 249
@@ -21,21 +18,17 @@ PLAYER = b"\x80\x7f\x81\x53"  # A B@
 class PokemonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.layouts = {v: symbols(ROOT / f"resources/version{v}/version{v}.sym") for v in (7, 8, 11)}
+        cls.layouts = {v: layout_for(v) for v in (7, 8, 11)}
 
     def pos(self, name, version=7):
-        layout = self.layouts[version]
-        for section in ("PlayerData", "Options"):
-            if name.startswith("w") and layout["w" + section][1] <= layout[name][1] < layout["w" + section + "End"][1]:
-                return pokemon_save_address(layout, "s" + section) + layout[name][1] - layout["w" + section][1]
-        return pokemon_save_address(layout, name)
+        return address(self.layouts[version], name)
 
     def put(self, name, value):
         start = self.pos(name)
         self.data[start:start + len(value)] = value
 
     def setUp(self):
-        self.data = bytearray((ROOT / "tests/verified-saves/MrKat-Save/v7/Polished Crystal.sav").read_bytes())
+        self.data = fixture(7)
         self.put("sBackupNewBox1", bytes(self.pos("sNewBoxEnd") - self.pos("sNewBox1")))
         for start, end in (("sNewBox1", "sNewBoxEnd"), ("sHallOfFame", "sHallOfFameEnd"),
                            ("wPokedexCaught", "wDayCareMan")):
@@ -50,11 +43,7 @@ class PokemonTests(unittest.TestCase):
 
     def patch(self, version=8):
         sign_game_data(self.data, self.layouts[7])
-        with tempfile.TemporaryDirectory() as temp:
-            src, dst = Path(temp) / "source.sav", Path(temp) / "target.sav"
-            src.write_bytes(self.data)
-            subprocess.run([DEFAULT_PATCHER, src, dst, str(version)], capture_output=True, check=True)
-            return dst.read_bytes()
+        return convert(self.data, version)
 
     def dex(self, data, name, version=8):
         start, end = self.pos("wPokedex" + name, version), self.pos("wEndPokedex" + name, version)

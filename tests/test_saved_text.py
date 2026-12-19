@@ -1,36 +1,21 @@
 """Exercise saved text at its historical migration and on already-upgraded inputs."""
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, ROOT, pokemon_save_address, sign_box, sign_game_data, symbols
-
-
-def address(layout, name):
-    if name in ("wPlayerName", "wBackupName", "wRivalName", "wTrendyPhrase"):
-        return pokemon_save_address(layout, "sPlayerData") + layout[name][1] - layout["wPlayerData"][1]
-    return pokemon_save_address(layout, name)
+from save_data import address, convert, fixture, layout_for, sign_box, sign_game_data
 
 
 class SavedTextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.layouts = {v: symbols(ROOT / f"resources/version{v}/version{v}.sym") for v in (7, 8, 9, 10, 11)}
+        cls.layouts = {v: layout_for(v) for v in (7, 8, 9, 10, 11)}
 
     def migrate(self, version, target, replacements):
-        directory = ROOT / f"tests/verified-saves/MrKat-Save/v{version}"
-        filename = "Polished Crystal.sav" if version == 7 else "patched_save.sav"
-        data = bytearray((directory / filename).read_bytes())
+        data = fixture(version)
         for name, raw in replacements.items():
             pos = address(self.layouts[version], name)
             data[pos:pos + len(raw)] = raw
         sign_game_data(data, self.layouts[version])
-        with tempfile.TemporaryDirectory() as temp:
-            src, dst = Path(temp) / "src.sav", Path(temp) / "dst.sav"
-            src.write_bytes(data)
-            subprocess.run([DEFAULT_PATCHER, src, dst, str(target)], check=True, capture_output=True)
-            return dst.read_bytes()
+        return convert(data, target)
 
     def field(self, data, version, name, length):
         pos = address(self.layouts[version], name)

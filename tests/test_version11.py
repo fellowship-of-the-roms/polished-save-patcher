@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, ROOT, box_checksum, sign_box, symbols
+from save_data import DEFAULT_PATCHER, ROOT, address, box_checksum, fixture, layout_for, sign_box, sign_game_data
 
 
 PATCHER = DEFAULT_PATCHER
@@ -21,24 +21,11 @@ if __name__ == "__main__" and len(sys.argv) > 1:
     PATCHER = Path(sys.argv.pop(1)).resolve()
 
 
-SYM = symbols(ROOT / "resources/version11/version11.sym")
-
-
-def sram(name):
-    bank, address = SYM[name]
-    return bank * 0x2000 + address - 0xa000
+SYM = layout_for(11)
 
 
 def saved(name):
-    for base, end, destination in (
-        ("wOptions", "wOptionsEnd", "sOptions"),
-        ("wPlayerData", "wPlayerDataEnd", "sPlayerData"),
-        ("wCurMapData", "wCurMapDataEnd", "sMapData"),
-        ("wPokemonData", "wPokemonDataEnd", "sPokemonData"),
-    ):
-        if SYM[base][1] <= SYM[name][1] < SYM[end][1]:
-            return sram(destination) + SYM[name][1] - SYM[base][1]
-    raise ValueError(name)
+    return address(SYM, name)
 
 
 def getflag(data, start, index):
@@ -51,12 +38,7 @@ def setflag(data, start, index, value=True):
 
 
 def checksum_save(data):
-    for base, end, checksum in (
-        ("sGameData", "sGameDataEnd", "sChecksum"),
-        ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum"),
-    ):
-        start = sram(checksum)
-        data[start:start + 2] = (sum(data[sram(base):sram(end)]) & 0xffff).to_bytes(2, "little")
+    sign_game_data(data, SYM)
 
 
 class Version11Tests(unittest.TestCase):
@@ -111,7 +93,7 @@ class Version11Tests(unittest.TestCase):
                 self.assertEqual(result[saved("wPlayerCaught")], data[saved("wPlayerCaught")])
 
     def test_saved_layout_matches_version10(self):
-        old = symbols(ROOT / "resources/version10/version10.sym")
+        old = layout_for(10)
         aliases = {
             "wUndergroundSwitchPositions": "wFollowInSync",
             "wSeagallopFerryNavelGateSceneID": "wSeagallopFerryGatesSceneID",
@@ -140,7 +122,7 @@ class Version11Tests(unittest.TestCase):
                     self.assertEqual(address - old[first][1], SYM[destination][1] - SYM[first][1], name)
 
     def base(self):
-        return bytearray((ROOT / "tests/verified-saves/MrKat-Save/v10/patched_save.sav").read_bytes())
+        return fixture(10)
 
     def patch(self, data, target="11", success=True):
         with tempfile.TemporaryDirectory() as directory:
@@ -160,15 +142,15 @@ class Version11Tests(unittest.TestCase):
             patched = output.read_bytes()
             self.assertEqual(len(patched), len(data))
             self.assertEqual(patched[0x8000:], data[0x8000:], "RTC/emulator trailer changed")
-            self.assertEqual(int.from_bytes(patched[sram("sSaveVersion"):sram("sSaveVersion") + 2], "big"), 11)
+            self.assertEqual(int.from_bytes(patched[saved("sSaveVersion"):saved("sSaveVersion") + 2], "big"), 11)
             for base, end, checksum in (
                 ("sGameData", "sGameDataEnd", "sChecksum"),
                 ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum"),
             ):
-                self.assertEqual(sum(patched[sram(base):sram(end)]) & 0xffff,
-                                 int.from_bytes(patched[sram(checksum):sram(checksum) + 2], "little"))
-            self.assertEqual(patched[sram("sGameData"):sram("sGameDataEnd")],
-                             patched[sram("sBackupGameData"):sram("sBackupGameDataEnd")])
+                self.assertEqual(sum(patched[saved(base):saved(end)]) & 0xffff,
+                                 int.from_bytes(patched[saved(checksum):saved(checksum) + 2], "little"))
+            self.assertEqual(patched[saved("sGameData"):saved("sGameDataEnd")],
+                             patched[saved("sBackupGameData"):saved("sBackupGameDataEnd")])
             return patched
 
     def test_all_existing_versions_chain_to_11(self):
@@ -181,12 +163,12 @@ class Version11Tests(unittest.TestCase):
 
     def test_reject_invalid_inputs_and_repeat_or_downgrade(self):
         base = self.base()
-        for offset in (sram("sGameData"), sram("sBackupGameData")):
+        for offset in (saved("sGameData"), saved("sBackupGameData")):
             data = base.copy()
             data[offset] ^= 1
             self.patch(data, success=False)
         data = base.copy()
-        data[sram("sWritingBackup")] = 1
+        data[saved("sWritingBackup")] = 1
         self.patch(data, success=False)
         data = base.copy()
         data[saved("wMapGroup")] = 1
@@ -241,7 +223,7 @@ class Version11Tests(unittest.TestCase):
             for backup in pairs:
                 data = self.base()
                 for prefix, pair in (("s", primary), ("sBackup", backup)):
-                    data[sram(prefix + "CheckValue1")], data[sram(prefix + "CheckValue2")] = pair
+                    data[saved(prefix + "CheckValue1")], data[saved(prefix + "CheckValue2")] = pair
                 self.patch(data, success=primary in pairs[:2] or backup in pairs[:2])
 
     def test_forms_in_every_saved_pokemon_format(self):
@@ -265,19 +247,19 @@ class Version11Tests(unittest.TestCase):
         records.append((address + 2, 6))
         for team in range(10):
             for slot in range(6):
-                address = sram("sHallOfFame") + 98 * team + 1 + 16 * slot
+                address = saved("sHallOfFame") + 98 * team + 1 + 16 * slot
                 data[address], data[address + 4] = 24, 4
                 records.append((address + 4, 5))
         boxes = []
         for bank in (1, 2):
             for part in "ABC":
-                start, end = sram(f"sBoxMons{bank}{part}Mons"), sram(f"sBoxMons{bank}{part}End")
+                start, end = saved(f"sBoxMons{bank}{part}Mons"), saved(f"sBoxMons{bank}{part}End")
                 for address in (start, end - 49):
                     mon = bytearray((i * 7) & 127 for i in range(49))
                     mon[0], mon[21] = 24, 0xc3
                     data[address:address + 49] = sign_box(mon)
                     boxes.append(address)
-        bad = sram("sBoxMons1AMons") + 49
+        bad = saved("sBoxMons1AMons") + 49
         data[bad:bad + 49] = data[boxes[0]:boxes[0] + 49]
         data[bad + 1] ^= 1
         checksum_save(data)
@@ -317,7 +299,7 @@ class Version11Tests(unittest.TestCase):
             data[saved(start):saved(end)] = b"\xa5" * (saved(end) - saved(start))
         data[saved("wFollowInSync")] = 0xf3
         data[saved("wDailyTrainerHouseOpponent")] = 4
-        data[sram("sOptions3")] = 7
+        data[saved("sOptions3")] = 7
         checksum_save(data)
         result = self.patch(data)
         for bit in range(606, 621):
@@ -330,7 +312,7 @@ class Version11Tests(unittest.TestCase):
         self.assertFalse(getflag(result, events, 2268))  # new Dick is a different trainer
         self.assertEqual(result[saved("wFollowInSync")], 0)
         self.assertEqual(result[saved("wDailyTrainerHouseOpponent")], 5)
-        self.assertEqual(result[sram("sOptions3")], 1)
+        self.assertEqual(result[saved("sOptions3")], 1)
         self.assertEqual(result[saved("wOvercastRandomDay")], 255)
         self.assertEqual(set(result[saved("wOvercastRandomDay") + 1:saved("wCandyAmounts")]), {0})
         self.assertEqual(result[saved("wCandyAmounts"):saved("wWingAmounts")], data[saved("wCandyAmounts"):saved("wWingAmounts")])
@@ -421,12 +403,12 @@ class Version11Tests(unittest.TestCase):
             for copy, (block, extra) in enumerate((("sOptions", "sOptions3"),
                                                   ("sBackupOptions", "sBackupOptions3"))):
                 for offset in range(SYM["wOptionsEnd"][1] - SYM["wOptions"][1]):
-                    address = sram(block) + offset
+                    address = saved(block) + offset
                     original = (value + offset * 31 + copy * 113) % 256
                     data[address] = original
                     is_textbox_flags = offset == SYM["wTextboxFlags"][1] - SYM["wOptions"][1]
                     expected.append((address, original & ~0x20 if is_textbox_flags else original))
-                address = sram(extra)
+                address = saved(extra)
                 data[address] = (value + copy * 113) % 256
                 expected.append((address, data[address] & ~0x06))
             result = self.patch(data)
@@ -467,20 +449,20 @@ class Version11Tests(unittest.TestCase):
         parties = ("sBT_MonParty", "sBT_OTMonParty1", "sBT_OTMonParty2", "sBT_OTMonParty3")
         for first in range(0, len(pairs), 3):
             data = self.base()
-            data[sram("sBattleTowerChallengeState")] = 0x0a  # rental, in progress
-            data[sram("sBT_CurTrainerAndSwap")] = 0x2b
-            data[sram("sBTTrainers"):sram("sBTTrainers") + 7] = bytes((0, 3, 51, 101, 131, 132, 133))
+            data[saved("sBattleTowerChallengeState")] = 0x0a  # rental, in progress
+            data[saved("sBT_CurTrainerAndSwap")] = 0x2b
+            data[saved("sBTTrainers"):saved("sBTTrainers") + 7] = bytes((0, 3, 51, 101, 131, 132, 133))
             batch = pairs[first:first + 3]
             for name in parties:
                 for slot, pair in enumerate(batch):
-                    data[sram(name) + slot * 2:sram(name) + slot * 2 + 2] = bytes(pair)
+                    data[saved(name) + slot * 2:saved(name) + slot * 2 + 2] = bytes(pair)
             result = self.patch(data)
-            self.assertEqual(result[sram("sBattleTowerChallengeState"):sram("sBT_MonParty")],
-                             data[sram("sBattleTowerChallengeState"):sram("sBT_MonParty")])
+            self.assertEqual(result[saved("sBattleTowerChallengeState"):saved("sBT_MonParty")],
+                             data[saved("sBattleTowerChallengeState"):saved("sBT_MonParty")])
             for name in parties:
                 for slot, (tier, index) in enumerate(batch):
                     expected = index + int(tier == 2 and 101 <= index < 143 or tier == 3 and 51 <= index < 88)
-                    self.assertEqual(result[sram(name) + slot * 2:sram(name) + slot * 2 + 2],
+                    self.assertEqual(result[saved(name) + slot * 2:saved(name) + slot * 2 + 2],
                                      bytes((tier, expected)), (name, tier, index))
             for name in ("wBattleTowerCurStreak", "wBattleTowerTopStreak", "wBattleFactoryCurStreak",
                          "wBattleFactoryTopStreak", "wBattleFactorySwapCount"):
@@ -488,8 +470,8 @@ class Version11Tests(unittest.TestCase):
         # Same bytes alias party selection data when rental mode is not set.
         for state in range(5):
             data = self.base()
-            data[sram("sBattleTowerChallengeState")] = state
-            address = sram("sBT_PartySelections")
+            data[saved("sBattleTowerChallengeState")] = state
+            address = saved("sBT_PartySelections")
             data[address:address + 6] = bytes((2, 101, 3, 51, 2, 142))
             result = self.patch(data)
             self.assertEqual(result[address:address + 6], data[address:address + 6])
@@ -550,8 +532,8 @@ class Version11Tests(unittest.TestCase):
             # Daily trainer ID is zero in this fixture and remains zero.
             self.assertEqual(result[saved(start):saved(end)], data[saved(start):saved(end)], start)
         for start, end in (("sPartyMail", "sMailbox10BackupEnd"), ("sNewBox1", "sNewBoxEnd")):
-            self.assertLess(sram(start), sram(end))
-            self.assertEqual(result[sram(start):sram(end)], data[sram(start):sram(end)], start)
+            self.assertLess(saved(start), saved(end))
+            self.assertEqual(result[saved(start):saved(end)], data[saved(start):saved(end)], start)
 
 
 if __name__ == "__main__":

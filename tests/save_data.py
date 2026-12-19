@@ -1,6 +1,9 @@
 """Read ROM symbol tables and construct checksummed newbox records for save tests."""
 
 import re
+import subprocess
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -10,6 +13,31 @@ BOX_MON_SIZE = 49
 BOX_NAME_OFFSET = 32
 NAME_DATA_MASK = 0x7f
 CHECKSUM_BITS = 16
+
+
+def fixture(version):
+    """A mutable copy of an upstairs save in the requested source format."""
+    folder = ROOT / f"tests/verified-saves/MrKat-Save/v{version}"
+    filename = "Polished Crystal.sav" if version == 7 else "patched_save.sav"
+    return bytearray((folder / filename).read_bytes())
+
+
+def convert(data, target, patcher=DEFAULT_PATCHER):
+    """Run a successful CLI conversion and verify that the original was left intact."""
+    with tempfile.TemporaryDirectory() as directory:
+        before, after = Path(directory) / "original.sav", Path(directory) / "converted.sav"
+        before.write_bytes(data)
+        result = subprocess.run([patcher, before, after, str(target)], text=True, capture_output=True)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        if before.read_bytes() != data:
+            raise AssertionError("Conversion modified its input")
+        return after.read_bytes()
+
+
+@lru_cache(maxsize=None)
+def layout_for(version):
+    return symbols(ROOT / f"resources/version{version}/version{version}.sym")
 
 
 def symbols(path):
@@ -39,18 +67,26 @@ def sign_box(mon):
     return mon
 
 
-def pokemon_save_address(layout, name):
-    """Locate an SRAM label or a saved Pokémon-data field in this ROM layout."""
+def address(layout, name):
+    """Resolve saved WRAM fields by block, including the separately stored Options3."""
+    if name == "wOptions3":
+        return address(layout, "sOptions3")
     bank, offset = layout[name]
-    if name.startswith("w"):
-        return pokemon_save_address(layout, "sPokemonData") + offset - layout["wPokemonData"][1]
-    return bank * 0x2000 + offset - 0xa000
+    if name.startswith("s") and 0xa000 <= offset < 0xc000:
+        return bank * 0x2000 + offset - 0xa000
+    for first, block in (("wOptions", "sOptions"), ("wPlayerData", "sPlayerData"),
+                         ("wCurMapData", "sMapData"), ("wPokemonData", "sPokemonData")):
+        start_bank, start = layout[first]
+        end = first + "End"
+        if name == end or (bank == start_bank and start <= offset < layout[end][1]):
+            return address(layout, block) + offset - start
+    raise ValueError(f"{name} is outside saved memory")
 
 
 def sign_game_data(data, layout):
     """Recompute both game-data checksums after modifying a fixture."""
     for first, end, checksum in (("sGameData", "sGameDataEnd", "sChecksum"),
                                  ("sBackupGameData", "sBackupGameDataEnd", "sBackupChecksum")):
-        total = sum(data[pokemon_save_address(layout, first):pokemon_save_address(layout, end)]) & 0xffff
-        offset = pokemon_save_address(layout, checksum)
+        total = sum(data[address(layout, first):address(layout, end)]) & 0xffff
+        offset = address(layout, checksum)
         data[offset:offset + 2] = total.to_bytes(2, "little")

@@ -5,27 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from save_data import DEFAULT_PATCHER, ROOT, pokemon_save_address, sign_game_data, symbols
-
-
-def fixture(version):
-    folder = ROOT / f"tests/verified-saves/MrKat-Save/v{version}"
-    filename = "Polished Crystal.sav" if version == 7 else "patched_save.sav"
-    return bytearray((folder / filename).read_bytes())
+from save_data import DEFAULT_PATCHER, address, convert, fixture, layout_for, sign_game_data
 
 
 class RecoveryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.layouts = {v: symbols(ROOT / f"resources/version{v}/version{v}.sym") for v in range(7, 12)}
-
-    def patch(self, data, target):
-        with tempfile.TemporaryDirectory() as directory:
-            before, after = Path(directory) / "original.sav", Path(directory) / "converted.sav"
-            before.write_bytes(data)
-            subprocess.run([DEFAULT_PATCHER, before, after, str(target)], capture_output=True, check=True)
-            self.assertEqual(before.read_bytes(), data)
-            return after.read_bytes()
+        cls.layouts = {v: layout_for(v) for v in range(7, 12)}
 
     def test_recovery_matches_final_primary_at_every_destination(self):
         for source in range(7, 11):
@@ -33,46 +19,41 @@ class RecoveryTests(unittest.TestCase):
             old = self.layouts[source]
             # A stale backup can still have a valid checksum. A primary-only change
             # must make it into recovery even if the migrated fields were all zero.
-            data[pokemon_save_address(old, "sBackupGameData")] ^= 0xff
+            data[address(old, "sBackupGameData")] ^= 0xff
             sign_game_data(data, old)
             for target in range(source + 1, 12):
                 with self.subTest(source=source, target=target):
-                    result = self.patch(data, target)
+                    result = convert(data, target)
                     layout = self.layouts[target]
-                    version = pokemon_save_address(layout, "sSaveVersion")
+                    version = address(layout, "sSaveVersion")
                     self.assertEqual(result[version:version + 2], target.to_bytes(2, "big"))
                     copies = []
                     for prefix in ("s", "sBackup"):
-                        start = pokemon_save_address(layout, prefix + "GameData")
-                        end = pokemon_save_address(layout, prefix + "GameDataEnd")
-                        checksum = pokemon_save_address(layout, prefix + "Checksum")
+                        start = address(layout, prefix + "GameData")
+                        end = address(layout, prefix + "GameDataEnd")
+                        checksum = address(layout, prefix + "Checksum")
                         copies.append(result[start:end])
                         stored = int.from_bytes(result[checksum:checksum + 2], "little")
                         self.assertEqual(stored, sum(copies[-1]) & 0xffff)
                     self.assertEqual(*copies)
                     self.assertEqual(result[0x8000:], data[0x8000:])  # emulator RTC trailer
 
-    def map_field(self, version, name):
-        layout = self.layouts[version]
-        return pokemon_save_address(layout, "sMapData") + layout[name][1] - layout["wCurMapData"][1]
-
-    def player_field(self, version, name):
-        layout = self.layouts[version]
-        return pokemon_save_address(layout, "sPlayerData") + layout[name][1] - layout["wPlayerData"][1]
+    def field(self, version, name):
+        return address(self.layouts[version], name)
 
     def test_alphabetical_dex_does_not_select_the_locked_unown_page(self):
         for version in range(7, 11):
             data = fixture(version)
-            data[self.player_field(version, "wStatusFlags")] &= ~2  # Unown mode locked
+            data[self.field(version, "wStatusFlags")] &= ~2  # Unown mode locked
             field = "wLastDexMode" if version == 7 else "wPokedexMode"
             for old, expected in ((0, 0), (1, 1), (2, 1)):
-                data[self.player_field(version, field)] = old
+                data[self.field(version, field)] = old
                 sign_game_data(data, self.layouts[version])
                 for target in range(version + 1, 12):
                     with self.subTest(version=version, mode=old, target=target):
-                        result = self.patch(data, target)
-                        self.assertEqual(result[self.player_field(target, "wPokedexMode")], expected)
-                        self.assertFalse(result[self.player_field(target, "wStatusFlags")] & 2)
+                        result = convert(data, target)
+                        self.assertEqual(result[self.field(target, "wPokedexMode")], expected)
+                        self.assertFalse(result[self.field(target, "wStatusFlags")] & 2)
 
     def test_bill_remains_available_until_eevee_is_received(self):
         # v7 hid Bill in both places before the discontinued Ecruteak entrance scene.
@@ -86,17 +67,17 @@ class RecoveryTests(unittest.TestCase):
             for before, expected in [((1, 1, 0), (1, 0, 0)), ((1, 0, 0), (1, 0, 0)),
                                      ((0, 1, 1), (0, 1, 1)), ((1, 1, 1), (1, 1, 1))]:
                 data = fixture(version)
-                start = self.player_field(version, "wEventFlags")
+                start = self.field(version, "wEventFlags")
                 for bit, value in zip(events(version), before):
                     pos = start + bit // 8
                     data[pos] = (data[pos] & ~(1 << (bit % 8))) | (value << (bit % 8))
                 if version == 7:
-                    data[self.player_field(7, "wEcruteakPokecenter1FSceneID")] = int(before != (1, 1, 0))
+                    data[self.field(7, "wEcruteakPokecenter1FSceneID")] = int(before != (1, 1, 0))
                 sign_game_data(data, self.layouts[version])
                 for target in range(version + 1, 12):
                     with self.subTest(version=version, target=target, before=before):
-                        result = self.patch(data, target)
-                        dest = self.player_field(target, "wEventFlags")
+                        result = convert(data, target)
+                        dest = self.field(target, "wEventFlags")
                         actual = tuple(result[dest + bit // 8] >> (bit % 8) & 1 for bit in events(target))
                         self.assertEqual(actual, expected)
 
@@ -105,15 +86,15 @@ class RecoveryTests(unittest.TestCase):
         old = bytes.fromhex("000000000000 0000304a3233 000034353637 000001010101 00003c010145")
         new = bytes.fromhex("000000000000 000020212223 000024252627 000001010101 00002c010144")
         data = fixture(7)
-        pos = self.map_field(7, "wScreenSave")
+        pos = self.field(7, "wScreenSave")
         data[pos:pos + len(old)] = old
-        stairs = self.map_field(7, "wBackupWarpNumber")
+        stairs = self.field(7, "wBackupWarpNumber")
         for group, number, expected in ((31, 8, new), (7, 7, old)):
             data[stairs:stairs + 3] = bytes((3, group, number))
             sign_game_data(data, self.layouts[7])
             for version in (8, 9, 10, 11):
-                result = self.patch(data, version)
-                start = self.map_field(version, "wScreenSave")
+                result = convert(data, version)
+                start = self.field(version, "wScreenSave")
                 self.assertEqual(result[start:start + len(expected)], expected)
 
     def test_historical_stairs_and_non_centers(self):
@@ -128,28 +109,28 @@ class RecoveryTests(unittest.TestCase):
         for version in (7, 8, 9):
             data = fixture(version)
             layout = self.layouts[version]
-            badges = self.player_field(version, "wJohtoBadges")
+            badges = self.field(version, "wJohtoBadges")
             data[badges] |= 1 << 2
             for previous, expected, latest in cases:
-                stairs = self.map_field(version, "wBackupWarpNumber")
+                stairs = self.field(version, "wBackupWarpNumber")
                 data[stairs:stairs + 3] = bytes((0xff, *previous))
                 sign_game_data(data, layout)
                 for target in (version + 1, 11):
                     with self.subTest(version=version, previous=previous, target=target):
-                        result = self.patch(data, target)
-                        dest = self.map_field(target, "wBackupWarpNumber")
+                        result = convert(data, target)
+                        dest = self.field(target, "wBackupWarpNumber")
                         self.assertEqual(tuple(result[dest:dest + 3]), latest if target == 11 else expected)
 
     def test_v7_classic_and_review_in_both_options_headers(self):
         data = fixture(7)
         for block in ("sOptions", "sBackupOptions"):
-            options = pokemon_save_address(self.layouts[7], block)
+            options = address(self.layouts[7], block)
             data[options + 5] |= 0x20  # Nuzlocke becomes Affection
             data[options + 6] = 0xff
         for target in range(8, 12):
-            result = self.patch(data, target)
+            result = convert(data, target)
             for block in ("sOptions", "sBackupOptions"):
-                options = pokemon_save_address(self.layouts[target], block)
+                options = address(self.layouts[target], block)
                 self.assertEqual(result[options + 5], data[options + 5] & ~0x20)
                 self.assertEqual(result[options + 6], 0x81)  # Classic = 1, review = bit 7
 
@@ -160,15 +141,15 @@ class RecoveryTests(unittest.TestCase):
                 with self.subTest(version=version, field=field), tempfile.TemporaryDirectory() as directory:
                     data = fixture(version)
                     if field == "sCheckValue1":
-                        data[pokemon_save_address(layout, "sBackupCheckValue2")] = 0
-                        data[pokemon_save_address(layout, field)] = 0
+                        data[address(layout, "sBackupCheckValue2")] = 0
+                        data[address(layout, field)] = 0
                     elif field == "wPartyCount":
-                        data[pokemon_save_address(layout, field)] = 7
+                        data[address(layout, field)] = 7
                         sign_game_data(data, layout)
                     elif field == "sWritingBackup":
-                        data[pokemon_save_address(layout, field)] = 1
+                        data[address(layout, field)] = 1
                     else:
-                        data[pokemon_save_address(layout, field)] ^= 1
+                        data[address(layout, field)] ^= 1
                     before, after = Path(directory) / "before.sav", Path(directory) / "after.sav"
                     before.write_bytes(data)
                     after.write_bytes(b"previous result")
@@ -182,8 +163,8 @@ class RecoveryTests(unittest.TestCase):
                 data = fixture(9)
                 expected = {}
                 for copy, prefix in enumerate(("s", "sBackup")):
-                    pos = pokemon_save_address(self.layouts[9], prefix + "Options")
-                    extra = pokemon_save_address(self.layouts[9], prefix + "Options3")
+                    pos = address(self.layouts[9], prefix + "Options")
+                    extra = address(self.layouts[9], prefix + "Options3")
                     # Make copying one header into the other observable.
                     data[pos] = (0xa0 | delay) ^ (0xff if copy else 0)
                     data[pos + 6] = (0x1c if copy else 0x0c) | evs
@@ -194,7 +175,7 @@ class RecoveryTests(unittest.TestCase):
                     expected[pos] = header
                     expected[extra] = data[extra:extra + 1]
                 with self.subTest(delay=delay, evs=evs):
-                    result = self.patch(data, 10)
+                    result = convert(data, 10)
                     for start, values in expected.items():
                         self.assertEqual(result[start:start + len(values)], values)
 

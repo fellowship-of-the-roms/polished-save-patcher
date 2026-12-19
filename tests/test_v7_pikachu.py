@@ -1,11 +1,8 @@
 """Exercise v7's move-dependent Pikachu conversion in both stored record formats."""
 
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from save_data import BOX_MON_SIZE, DEFAULT_PATCHER, ROOT, pokemon_save_address, sign_box, sign_game_data, symbols
+from save_data import BOX_MON_SIZE, address, convert, fixture, layout_for, sign_box, sign_game_data
 
 
 PARTY_MON_SIZE = 48
@@ -20,14 +17,14 @@ FLY_PIKACHU_DEX_ID, SURF_PIKACHU_DEX_ID = 0x143, 0x144
 
 class PikachuMigrationTests(unittest.TestCase):
     def test_plain_surf_and_fly_evidence(self):
-        old = symbols(ROOT / "resources/version7/version7.sym")
-        new = symbols(ROOT / "resources/version8/version8.sym")
+        old = layout_for(7)
+        new = layout_for(8)
 
         def migrate(moves, boxed, flags=GENDER_FLAG):
-            source = bytearray(next((ROOT / "tests/verified-saves/MrKat-Save/v7").glob("*.sav")).read_bytes())
-            party = pokemon_save_address(old, "wPartyMon1")
-            box = pokemon_save_address(old, "sBoxMons1")
-            entries = pokemon_save_address(old, "sBackupNewBox1")
+            source = fixture(7)
+            party = address(old, "wPartyMon1")
+            box = address(old, "sBoxMons1")
+            entries = address(old, "sBackupNewBox1")
             source[entries] = 1
             source[entries + 20] &= ~1
             source[party] = 0
@@ -40,11 +37,7 @@ class PikachuMigrationTests(unittest.TestCase):
                 start = box if boxed else party
                 source[start:start + len(record)] = sign_box(record) if boxed else record
             sign_game_data(source, old)
-            with tempfile.TemporaryDirectory() as directory:
-                before, after = Path(directory) / "in.sav", Path(directory) / "out.sav"
-                before.write_bytes(source)
-                subprocess.run([DEFAULT_PATCHER, before, after, "8"], check=True, capture_output=True)
-                return after.read_bytes()
+            return convert(source, 8)
 
         control = migrate(None, False)
         for boxed in (False, True):
@@ -56,11 +49,11 @@ class PikachuMigrationTests(unittest.TestCase):
             ):
                 with self.subTest(boxed=boxed, moves=moves, flags=flags):
                     result = migrate(moves, boxed, flags)
-                    mon = pokemon_save_address(new, "sBoxMons1A" if boxed else "wPartyMon1")
+                    mon = address(new, "sBoxMons1A" if boxed else "wPartyMon1")
                     self.assertEqual(result[mon + FORM_OFFSET], flags | form)
                     for name in ("wPokedexSeen", "wPokedexCaught"):
-                        start = pokemon_save_address(new, name)
-                        end = pokemon_save_address(new, name.replace("wPokedex", "wEndPokedex"))
+                        start = address(new, name)
+                        end = address(new, name.replace("wPokedex", "wEndPokedex"))
                         expected = bytearray(control[start:end])
                         if dex_id is not None:
                             bit = dex_id - 1
