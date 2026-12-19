@@ -736,6 +736,7 @@ void Migration::migrateHallOfFame() {
 
 /// Rebuild seen, caught and native-catch flags after every source of form evidence has been read.
 void Migration::patchDex() {
+	repairAlphabeticalDexMode(it8, sym8);
 	collectStoredPokemon();
 	collectFormHistory();
 	rebuildDexFlags("wPokedexCaught", evidence.caught, evidence.unownCaught);

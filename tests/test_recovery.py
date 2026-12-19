@@ -60,6 +60,20 @@ class RecoveryTests(unittest.TestCase):
         layout = self.layouts[version]
         return pokemon_save_address(layout, "sPlayerData") + layout[name][1] - layout["wPlayerData"][1]
 
+    def test_alphabetical_dex_does_not_select_the_locked_unown_page(self):
+        for version in range(7, 11):
+            data = fixture(version)
+            data[self.player_field(version, "wStatusFlags")] &= ~2  # Unown mode locked
+            field = "wLastDexMode" if version == 7 else "wPokedexMode"
+            for old, expected in ((0, 0), (1, 1), (2, 1)):
+                data[self.player_field(version, field)] = old
+                sign_game_data(data, self.layouts[version])
+                for target in range(version + 1, 12):
+                    with self.subTest(version=version, mode=old, target=target):
+                        result = self.patch(data, target)
+                        self.assertEqual(result[self.player_field(target, "wPokedexMode")], expected)
+                        self.assertFalse(result[self.player_field(target, "wStatusFlags")] & 2)
+
     def test_bill_remains_available_until_eevee_is_received(self):
         # v7 hid Bill in both places before the discontinued Ecruteak entrance scene.
         # The same pair of flags can survive a previous upgrade into versions 8–10.

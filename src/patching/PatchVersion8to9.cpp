@@ -69,6 +69,7 @@ void Migration::patchPlayerData() {
 	// Copy from [wNumItems, wMooMooBerries - 1)
 	js_info << "Copying [wNumItems, wMooMooBerries - 1)" << std::endl;
 	copyDataBlock(sd, sym8.getPlayerDataAddress("wNumItems"), sym9.getPlayerDataAddress("wNumItems"), sym8.getPlayerDataAddress("wMooMooBerries") - 1 - sym8.getPlayerDataAddress("wNumItems"));
+	repairAlphabeticalDexMode(it9, sym9);
 
 	// Copy from [wMooMooBerries, wEcruteakHouseSceneID]
 	js_info << "Copying [wMooMooBerries, wEcruteakHouseSceneID]" << std::endl;

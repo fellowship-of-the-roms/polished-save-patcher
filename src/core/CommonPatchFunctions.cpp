@@ -39,6 +39,14 @@ void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& s
 	save.setWord(symbols.getPlayerDataAddress("wCurMapSceneScriptPointer"), 0);
 }
 
+void repairAlphabeticalDexMode(SaveBinary::Iterator& save, const SymbolDatabase& symbols) {
+	// From v8 on, A–Z is a search order. Cursor 2 now opens the Unown page
+	// even if it is still locked. National mode keeps the old A–Z numbering.
+	constexpr uint8_t ALPHABETICAL_V7 = 2, NATIONAL = 1;
+	const auto mode = symbols.getPlayerDataAddress("wPokedexMode");
+	if (save.getByte(mode) == ALPHABETICAL_V7) save.setByte(mode, NATIONAL);
+}
+
 GameDataBlocks::GameDataBlocks(const SymbolDatabase& symbols)
 	: primary{symbols.getSRAMAddress("sGameData"), symbols.getSRAMAddress("sGameDataEnd"),
 	          symbols.getSRAMAddress("sChecksum")},

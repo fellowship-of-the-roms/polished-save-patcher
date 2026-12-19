@@ -32,6 +32,7 @@ struct Migration {
 
 /// Reverse the text-delay encoding and request the new initial options on Continue.
 void Migration::patchOptions() {
+	repairAlphabeticalDexMode(it10, sym10);
 	static constexpr const char* speeds[] = {"instant", "fast", "medium", "slow"};
 	static_assert(std::size(speeds) == TEXT_DELAY_MASK + 1);
 	for (const auto block : {"sOptions", "sBackupOptions"}) {

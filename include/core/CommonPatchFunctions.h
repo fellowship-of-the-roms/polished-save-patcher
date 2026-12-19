@@ -40,6 +40,9 @@ void convertMailRecords(SourceDest& sd, MailMessage (*convert)(const MailMessage
 /// Pre-v11 Continue restores saved scene pointers. Clear them and their counts before resuming.
 void clearCachedSceneScripts(SaveBinary::Iterator& save, const SymbolDatabase& symbols);
 
+/// Map the v7 A–Z listing to National numbering, including previously upgraded saves.
+void repairAlphabeticalDexMode(SaveBinary::Iterator& save, const SymbolDatabase& symbols);
+
 /// A checksummed SRAM span. The end address is exclusive.
 struct SaveChecksumBlock {
 	uint32_t begin, end, checksum;

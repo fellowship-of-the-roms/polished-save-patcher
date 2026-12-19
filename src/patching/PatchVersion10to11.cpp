@@ -135,6 +135,7 @@ bool Migration::validate() const {
 
 /// Insert Orange Arbok and the League Gate in their packed dex and Fly arrays.
 void Migration::patchDexAndFly() {
+	repairAlphabeticalDexMode(output, symbols);
 	for (const auto name : {"wPokedexCaught", "wPokedexSeen"}) {
 		insertFlag(input, output, pokemon(name), DEX_INSERT_BIT, OLD_DEX_BITS);
 	}
