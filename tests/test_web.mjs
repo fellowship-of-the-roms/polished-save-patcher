@@ -103,27 +103,39 @@ assert.equal(control('patchButton').disabled, true);
 assert.equal(module.FS.analyzePath('/old_save.sav').exists, false);
 
 // Exercise the public bindings directly, including the six one-off repairs.
-function checkCopies(result, version) {
+function gameData(save, version, prefix) {
 	const symbols = read(`../resources/version${version}/version${version}.sym`).toString();
 	function address(name) {
 		const [, bank, address] = symbols.match(new RegExp(`^([a-f0-9]+):([a-f0-9]+) ${name}$`, 'mi'));
 		return parseInt(bank, 16) * 0x2000 + parseInt(address, 16) - 0xa000;
 	}
+	const data = save.subarray(address(prefix + 'GameData'), address(prefix + 'GameDataEnd'));
+	const checksum = address(prefix + 'Checksum');
+	return { data, checksum };
+}
+const sum = data => data.reduce((total, byte) => total + byte, 0) & 0xffff;
+function checkCopies(result, version) {
 	const [primary, backup] = ['s', 'sBackup'].map(prefix => {
-		const data = result.subarray(address(prefix + 'GameData'), address(prefix + 'GameDataEnd'));
-		const sum = data.reduce((total, byte) => total + byte, 0) & 0xffff;
-		assert.equal(result.readUInt16LE(address(prefix + 'Checksum')), sum);
+		const { data, checksum } = gameData(result, version, prefix);
+		assert.equal(result.readUInt16LE(checksum), sum(data));
 		return data;
 	});
 	assert.deepEqual(primary, backup);
 }
 for (const [version, type] of [[7, 0], [8, 1], [9, 2], [9, 3], [9, 4], [9, 5], [9, 6]]) {
 	const dest = type ? version : 11;
-	module.FS.writeFile('/in.sav', fixture(version));
+	const inputSave = fixture(version);
+	// Even a repair with nothing to change must replace stale, checksum-valid recovery data.
+	const backup = gameData(inputSave, version, 'sBackup');
+	backup.data[0] ^= 0xff;
+	inputSave.writeUInt16LE(sum(backup.data), backup.checksum);
+	module.FS.writeFile('/in.sav', inputSave);
 	assert.equal(module.patch_save_js('/in.sav', '/out.sav', dest, type).success, true);
 	const result = Buffer.from(module.FS.readFile('/out.sav'));
 	assert.equal(module.get_save_version('/out.sav'), dest);
 	checkCopies(result, dest);
+	assert.equal(gameData(result, dest, 's').data[0], gameData(inputSave, version, 's').data[0]);
+	assert.deepEqual(Buffer.from(module.FS.readFile('/in.sav')), inputSave);
 	assert.equal(module.patch_save_js('/in.sav', '/', dest, type).success, false);
 }
 console.log('WebAssembly, download lifecycle, target visibility and repairs passed.');

@@ -1,4 +1,5 @@
 #include "patching/PatchVersion7to8.h"
+#include "patching/CenterWarpV8To10.h"
 #include "patching/SavedText.h"
 #include "core/CommonPatchFunctions.h"
 #include "core/SymbolDatabase.h"
@@ -57,7 +58,7 @@ struct Migration {
 	SourceDest sd{it7, it8, sym7, sym8};
 	DexEvidence evidence{};
 
-	bool validate() const;
+	bool validate() const { return validateUpstairsSave(source, sym7); }
 	void migrateBoxes();
 	void migrateRecordsAndOptions();
 	void migratePlayerObjects();
@@ -77,18 +78,6 @@ struct Migration {
 	void writeNativeCatchFlags();
 	void finish();
 };
-
-/// Exclude Shamouti Center, whose v7 upstairs block layout cannot be restored in v8.
-bool Migration::validate() const {
-	if (!validateUpstairsSave(source, sym7)) return false;
-	const auto group = source.getByte(sym7.getMapDataAddress("wBackupMapGroup"));
-	const auto number = source.getByte(sym7.getMapDataAddress("wBackupMapNumber"));
-	if (group == SHAMOUTI_POKECENTER_1F.first && number == SHAMOUTI_POKECENTER_1F.second) {
-		js_error << "Due to a change in map blocks, we cannot support saving in the Shamouti PKMN center!" << std::endl;
-		return false;
-	}
-	return true;
-}
 
 /// v7 CheckOwnMonAnywhere accepts traded Pokémon with the Always OT option.
 /// Otherwise it checks both trainer ID and name, including the terminator.
@@ -553,33 +542,13 @@ void Migration::migratePlayerProgress() {
 
 /// Translate Fly flags and persistent map references into the new map layout.
 void Migration::migrateMapData() {
-	// clear wVisitedSpawns in v8 before patching
-	js_info <<  "Clear wVisitedSpawns..." << std::endl;
-	clearDataBlock(sd, sym8.getMapDataAddress("wVisitedSpawns"), flag_array(NUM_SPAWNS_V8));
-
-	// wVisitedSpawns is a flag_array of NUM_SPAWNS bits. If v7 bit is set, lookup the bit index in the map and set the corresponding bit in v8
-	js_info <<  "Patching wVisitedSpawns..." << std::endl;
-	it7.seek(sym7.getMapDataAddress("wVisitedSpawns"));
-	it8.seek(sym8.getMapDataAddress("wVisitedSpawns"));
-	// print current address
-	js_info <<  "Current Address: " << std::hex << it7.getAddress() << std::endl;
+	const auto oldSpawns = sym7.getMapDataAddress("wVisitedSpawns");
+	const auto newSpawns = sym8.getMapDataAddress("wVisitedSpawns");
+	clearDataBlock(sd, newSpawns, flag_array(NUM_SPAWNS_V8));
 	for (int i = 0; i < NUM_SPAWNS_V7; i++) {
-		// check if the bit is set
-		if (isFlagBitSet(it7, sym7.getMapDataAddress("wVisitedSpawns"), i)) {
-			// get the spawn index is equal to the bit index
-			uint8_t spawnIndex = i;
-			// map the version 7 spawn to the version 8 spawn
-			uint8_t spawnIndexV8 = mapV7SpawnToV8(spawnIndex);
-			// if the spawn is found set the corresponding bit in it8
-			if (spawnIndexV8 != 0xFF) {
-				// print found spawnv7 and converted spawnv8
-				if (spawnIndex != spawnIndexV8){
-					js_info <<  "Spawn " << std::hex << static_cast<int>(spawnIndex) << " converted to " << std::hex << static_cast<int>(spawnIndexV8) << std::endl;
-				}
-				// set the bit
-				setFlagBit(it8, sym8.getMapDataAddress("wVisitedSpawns"), spawnIndexV8);
-			}
-		}
+		if (!isFlagBitSet(it7, oldSpawns, i)) continue;
+		const auto spawn = mapV7SpawnToV8(i);
+		if (spawn < NUM_SPAWNS_V8) setFlagBit(it8, newSpawns, spawn);
 	}
 
 	// Copy from [wDigWarpNumber, wCurMapDataEnd)
@@ -590,6 +559,27 @@ void Migration::migrateMapData() {
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wBackupMapGroup"), sym8.getMapDataAddress("wBackupMapGroup"), sym7.getMapDataAddress("wBackupMapNumber"), sym8.getMapDataAddress("wBackupMapNumber"), "wBackupMap");
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wLastSpawnMapGroup"), sym8.getMapDataAddress("wLastSpawnMapGroup"), sym7.getMapDataAddress("wLastSpawnMapNumber"), sym8.getMapDataAddress("wLastSpawnMapNumber"), "wLastSpawnMap");
 	mapAndWriteMapGroupNumber(sd, sym7.getMapDataAddress("wMapGroup"), sym8.getMapDataAddress("wMapGroup"), sym7.getMapDataAddress("wMapNumber"), sym8.getMapDataAddress("wMapNumber"), "wMap");
+
+	// v7 PokeCenter2FTileCallback used Kanto blocks plus two overrides
+	// on Shamouti. Versions 8–10 restore the cached view over a Johto room.
+	if (source.getByte(sym7.getMapDataAddress("wBackupMapGroup")) == SHAMOUTI_POKECENTER_1F.first &&
+		source.getByte(sym7.getMapDataAddress("wBackupMapNumber")) == SHAMOUTI_POKECENTER_1F.second) {
+		constexpr uint8_t KANTO_FIRST = 0x30, KANTO_LAST = 0x3f, JOHTO_FIRST = 0x20;
+		constexpr uint8_t SHAMOUTI_WALL = 0x4a, JOHTO_WALL = 0x21;
+		constexpr uint8_t KANTO_FLOOR = 0x45, JOHTO_FLOOR = 0x44;
+		const auto end = sym8.getMapDataAddress("wCurMapDataEnd");
+		for (auto pos = sym8.getMapDataAddress("wScreenSave"); pos < end; ++pos) {
+			const auto block = target.getByte(pos);
+			if (block >= KANTO_FIRST && block <= KANTO_LAST) {
+				// Includes the staircase at (0, 6), $3c in v7 and $2c in v8.
+				target.setByte(pos, JOHTO_FIRST + block - KANTO_FIRST);
+			} else if (block == SHAMOUTI_WALL) {
+				target.setByte(pos, JOHTO_WALL);
+			} else if (block == KANTO_FLOOR) {
+				target.setByte(pos, JOHTO_FLOOR);
+			}
+		}
+	}
 }
 
 /// Convert the party, Day Care and contest records and move the surrounding Pokémon data.
@@ -752,6 +742,7 @@ void Migration::patchDex() {
 /// Discard cached scene scripts and sign the v8 save.
 void Migration::finish() {
 	clearCachedSceneScripts(it8, sym8);
+	repairCenterWarpV8To10(it8, sym8);
 	GameDataBlocks(sym8).finish(target, 8);
 }
 

@@ -1,4 +1,4 @@
-#include "patching/CenterWarpV9V10.h"
+#include "patching/CenterWarpV8To10.h"
 #include "patching/FixVersion9PCWarpID.h"
 
 #include "patching/SaveRepair.h"
@@ -10,7 +10,7 @@ bool fixVersion9PCWarpID(SaveBinary& oldsave, SaveBinary& patchedsave) {
 	if (!repair.validate()) return false;
 
 	if (!checkPokemonCenterUpstairs(repair.target, repair.symbols)) return false;
-	if (!repairCenterWarpV9V10(repair.cursor, repair.symbols)) return true;
+	repairCenterWarpV8To10(repair.cursor, repair.symbols);
 	repair.finish();
 	return true;
 }

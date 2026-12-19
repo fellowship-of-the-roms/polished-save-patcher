@@ -52,6 +52,50 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(*copies)
                     self.assertEqual(result[0x8000:], data[0x8000:])  # emulator RTC trailer
 
+    def map_field(self, version, name):
+        layout = self.layouts[version]
+        return pokemon_save_address(layout, "sMapData") + layout[name][1] - layout["wCurMapData"][1]
+
+    def test_only_shamouti_changes_the_v7_cached_view(self):
+        # Visible at (1, 3), including the two v7 changeblock overrides and the stair.
+        old = bytes.fromhex("000000000000 0000304a3233 000034353637 000001010101 00003c010145")
+        new = bytes.fromhex("000000000000 000020212223 000024252627 000001010101 00002c010144")
+        data = fixture(7)
+        pos = self.map_field(7, "wScreenSave")
+        data[pos:pos + len(old)] = old
+        stairs = self.map_field(7, "wBackupWarpNumber")
+        for group, number, expected in ((31, 8, new), (7, 7, old)):
+            data[stairs:stairs + 3] = bytes((3, group, number))
+            sign_game_data(data, self.layouts[7])
+            for version in (8, 9, 10, 11):
+                result = self.patch(data, version)
+                start = self.map_field(version, "wScreenSave")
+                self.assertEqual(result[start:start + len(expected)], expected)
+
+    def test_historical_stairs_and_non_centers(self):
+        # Route 10 and Viridian formerly sent valid saves to the fallback.
+        # The neighboring Power Plant and Route 2 house must fail that check.
+        goldenrod = (4, 11, 24)
+        cases = (((7, 7), (3, 7, 7), (3, 7, 7)),
+                 ((23, 10), (3, 23, 10), (3, 23, 9)),
+                 ((11, 24), goldenrod, goldenrod),
+                 ((7, 8), goldenrod, goldenrod),
+                 ((23, 11), goldenrod, goldenrod))
+        for version in (7, 8, 9):
+            data = fixture(version)
+            layout = self.layouts[version]
+            badges = pokemon_save_address(layout, "sPlayerData") + layout["wJohtoBadges"][1] - layout["wPlayerData"][1]
+            data[badges] |= 1 << 2
+            for previous, expected, latest in cases:
+                stairs = self.map_field(version, "wBackupWarpNumber")
+                data[stairs:stairs + 3] = bytes((0xff, *previous))
+                sign_game_data(data, layout)
+                for target in (version + 1, 11):
+                    with self.subTest(version=version, previous=previous, target=target):
+                        result = self.patch(data, target)
+                        dest = self.map_field(target, "wBackupWarpNumber")
+                        self.assertEqual(tuple(result[dest:dest + 3]), latest if target == 11 else expected)
+
     def test_v7_classic_and_review_in_both_options_headers(self):
         data = fixture(7)
         for block in ("sOptions", "sBackupOptions"):

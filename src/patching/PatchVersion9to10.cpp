@@ -1,4 +1,4 @@
-#include "patching/CenterWarpV9V10.h"
+#include "patching/CenterWarpV8To10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion9to10.h"
 #include "patching/SavedText.h"
@@ -87,7 +87,7 @@ void Migration::patchEventsAndMail() {
 void Migration::prepareContinue() {
 	clearCachedSceneScripts(it10, sym10);
 
-	repairCenterWarpV9V10(it10, sym10);
+	repairCenterWarpV8To10(it10, sym10);
 }
 
 /// Mirror the converted game data and sign the v10 save.

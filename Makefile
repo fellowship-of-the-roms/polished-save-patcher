@@ -39,7 +39,7 @@ SOURCES := $(SRC_DIR)/core/CommonPatchFunctions.cpp \
            $(SRC_DIR)/core/SaveBinary.cpp \
            $(SRC_DIR)/core/SymbolDatabase.cpp \
            $(SRC_DIR)/core/Logging.cpp \
-           $(SRC_DIR)/patching/CenterWarpV9V10.cpp \
+           $(SRC_DIR)/patching/CenterWarpV8To10.cpp \
            $(SRC_DIR)/patching/SaveRepair.cpp \
            $(SRC_DIR)/patching/SavedText.cpp \
            $(SRC_DIR)/patching/PatchVersion7to8.cpp \

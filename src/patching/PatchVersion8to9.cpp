@@ -1,5 +1,5 @@
 #include "patching/FixVersion9PGOBattleEvent.h"
-#include "patching/CenterWarpV9V10.h"
+#include "patching/CenterWarpV8To10.h"
 #include "core/EventFlagRange.h"
 #include "patching/PatchVersion8to9.h"
 #include "patching/SavedText.h"
@@ -176,7 +176,7 @@ void Migration::prepareContinue() {
 
 	clearCachedSceneScripts(it9, sym9);
 
-	repairCenterWarpV9V10(it9, sym9);
+	repairCenterWarpV8To10(it9, sym9);
 }
 
 /// Mirror the converted game data and sign the v9 save.
