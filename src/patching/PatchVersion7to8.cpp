@@ -61,6 +61,8 @@ struct Migration {
 	void migrateBoxes();
 	void migrateRecordsAndOptions();
 	void migratePlayerObjects();
+	void copyPlayerFlags(const char* name, unsigned count, const char* end);
+	void migrateGrottos();
 	bool migrateInventory();
 	void migrateScenesAndEvents();
 	void migratePlayerProgress();
@@ -357,13 +359,49 @@ void Migration::migratePlayerObjects() {
 	js_info << "Clearing 4 unused bytes after wTimeOfDayPal" << std::endl;
 	clearDataBlock(sd, sym8.getPlayerDataAddress("wTimeOfDayPal") + 1, 4);
 
-	// clear save 8 [wPokemonJournals, wPokemonJournalsEnd)
-	js_info <<  "Clearing save 8 [wPok****Journals, wPok****JournalsEnd)" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wPokemonJournals"), sym8.getPlayerDataAddress("wPokemonJournalsEnd") - sym8.getPlayerDataAddress("wPokemonJournals"));
+	constexpr unsigned NUM_JOURNALS_V7 = 33;
+	copyPlayerFlags("wPokemonJournals", NUM_JOURNALS_V7, "wPokemonJournalsEnd");
+}
 
-	// copy from [wPokemonJournals, wPokemonJournalsEnd)
-	js_info <<  "Copying from [wPok****Journals, wPok****JournalsEnd)" << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wPokemonJournals"), sym8.getPlayerDataAddress("wPokemonJournals"), sym7.getPlayerDataAddress("wPokemonJournalsEnd") - sym7.getPlayerDataAddress("wPokemonJournals"));
+/// These tables grow into v7 padding. Only the original bits represent progress.
+void Migration::copyPlayerFlags(const char* name, unsigned count, const char* end) {
+	const auto from = sym7.getPlayerDataAddress(name);
+	const auto to = sym8.getPlayerDataAddress(name);
+	clearDataBlock(sd, to, sym8.getPlayerDataAddress(end) - to);
+	for (unsigned bit = 0; bit < count; ++bit) {
+		if (isFlagBitSet(it7, from, bit)) setFlagBit(it8, to, bit);
+	}
+}
+
+/// TryResetHiddenGrottoes discards the whole table on the first visit of a new day.
+void Migration::migrateGrottos() {
+	using pokemon_record::GrottoContents;
+	const auto start = sym8.getPlayerDataAddress("wHiddenGrottoContents");
+	// Include the new last-map coordinates and the inactive grotto selector.
+	clearDataBlock(sd, start, sym8.getPlayerDataAddress("wCurHiddenGrotto") + 1 - start);
+	constexpr uint8_t ALL_HIDDEN_GROTTOES = 1 << 5;
+	if (!(source.getByte(sym7.getPlayerDataAddress("wDailyFlags4")) & ALL_HIDDEN_GROTTOES)) return;
+
+	// The only populated v7 rows were Route 32, Ilex Forest, Route 35 and Lake of Rage.
+	constexpr unsigned destIds[] = {1, 2, 3, 16};
+	constexpr uint8_t EKANS_V7 = 23, JOHTO_FORM = 1;
+	struct Entry { uint8_t type, id; };
+	const auto old = sym7.getPlayerDataAddress("wHiddenGrottoContents");
+	for (unsigned i = 0; i < std::size(destIds); ++i) {
+		const auto entry = loadStruct<Entry>(it7, old + i * sizeof(Entry));
+		GrottoContents result{entry.type, 0, {}};
+		if (entry.type == GrottoContents::POKEMON) {
+			const auto species = mapV7PkmnToV8(entry.id);
+			if (species == INVALID_SPECIES || entry.id == END_OF_TEAM) continue;
+			result.form.setSpeciesId(result.id, species);
+			// HiddenGrottoData specifies a form only for Route 32's Ekans.
+			if (entry.id == EKANS_V7) result.form.setForm(JOHTO_FORM);
+		} else if (entry.type == GrottoContents::ITEM || entry.type == GrottoContents::HIDDEN_ITEM) {
+			result.id = mapV7ItemToV8(entry.id);
+			if (!result.id || result.id == 0xff) continue;
+		} else if (entry.type != GrottoContents::EMPTY) continue;
+		writeStruct(it8, start + (destIds[i] - 1) * sizeof(result), result);
+	}
 }
 
 /// Convert the key-item bitset and remap bag and PC item IDs.
@@ -481,14 +519,9 @@ void Migration::migratePlayerProgress() {
 	js_info <<  "Copy from wDecoBed to wFruitTreeFlags..." << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wDecoBed"), sym8.getPlayerDataAddress("wDecoBed"), sym7.getPlayerDataAddress("wFruitTreeFlags") - sym7.getPlayerDataAddress("wDecoBed"));
 
-	// Trees 36–46 are new. Old padding and Nuzlocke flags must not mark them
-	// harvested. Reset the retired landmark flags and changed grotto records too.
-	const auto oldTrees = sym7.getPlayerDataAddress("wFruitTreeFlags");
-	const auto newTrees = sym8.getPlayerDataAddress("wFruitTreeFlags");
-	clearDataBlock(sd, newTrees, sym8.getPlayerDataAddress("wCurHiddenGrotto") + 1 - newTrees);
-	for (int bit = 0; bit < NUM_FRUIT_TREES_V7; ++bit) {
-		if (isFlagBitSet(it7, oldTrees, bit)) setFlagBit(it8, newTrees, bit);
-	}
+	// Also clear the retired Nuzlocke landmark flags after the fruit trees.
+	copyPlayerFlags("wFruitTreeFlags", NUM_FRUIT_TREES_V7, "wHiddenGrottoContents");
+	migrateGrottos();
 
 	// copy from [wLuckyNumberDayBuffer, wPhoneList)
 	js_info <<  "Copy from [wLuckyNumberDayBuffer, wPhoneList)" << std::endl;

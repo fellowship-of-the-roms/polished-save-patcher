@@ -105,8 +105,16 @@ struct Roamer {
 	/// Set both bytes of the roamer's last known map.
 	void setMap(std::tuple<uint8_t, uint8_t> map) { std::tie(map_group, map_number) = map; }
 };
+
+/// From v8 on, a species and form share their two bytes with an item ID.
+struct GrottoContents {
+	static constexpr uint8_t POKEMON = 1, ITEM = 2, HIDDEN_ITEM = 3, EMPTY = 4;
+	uint8_t type, id;
+	FormFlags form;
+};
 #pragma pack(pop)
 
+static_assert(sizeof(GrottoContents) == 3);
 static_assert(sizeof(BreedMon) == 32 && sizeof(PartyMon) == 48 && sizeof(BoxMon) == 49);
 static_assert(sizeof(HallOfFameMon) == 16 && sizeof(HallOfFameTeam) == 98 && sizeof(Roamer) == 11);
 static_assert(sizeof(Personality) == 2 && offsetof(Personality, form) == 1);

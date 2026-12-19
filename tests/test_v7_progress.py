@@ -92,6 +92,35 @@ class ProgressTests(unittest.TestCase):
         first = self.player(8, "wPhoneList")
         self.assertEqual(result[first:first + 6], bytes((1, 0, 0, 0, 0x10, 0)))
 
+    def test_journal_padding_is_not_progress(self):
+        pos = self.player(7, "wPokemonJournals")
+        self.data[pos:pos + 5] = b"\x81\x42\x24\x18\xff"
+        for version in (8, 11):
+            result = self.patch(version)
+            start = self.player(version, "wPokemonJournals")
+            self.assertEqual(result[start:start + 5], b"\x81\x42\x24\x18\x01")
+
+    def test_grotto_contents_follow_the_day_and_location(self):
+        start = self.player(7, "wHiddenGrottoContents")
+        daily = self.player(7, "wDailyFlags4")
+        self.data[start:start + 8] = bytes((1, 23, 2, 77, 3, 82, 4, 0xfe))
+        self.data[start + 8:start + 10] = bytes((1, 123))  # unused row in v7
+        for version in (8, 11):
+            dest = self.player(version, "wHiddenGrottoContents")
+            end = self.player(version, "wLastMapYCoord")
+            self.data[daily] = 0
+            self.assertEqual(self.patch(version)[dest:end], bytes(22 * 3))
+            self.data[daily] = 1 << 5
+            expected = bytearray(22 * 3)
+            # Johto Ekans, Leaf Stone, hidden Sun Stone, and a looted Lake of Rage.
+            expected[:9] = bytes((1, 23, 1, 2, 110, 0, 3, 116, 0))
+            expected[15 * 3] = 4
+            self.assertEqual(self.patch(version)[dest:end], expected)
+            self.data[start + 6:start + 8] = bytes((1, 200))  # Girafarig
+            expected[15 * 3:16 * 3] = bytes((1, 203, 0))
+            self.assertEqual(self.patch(version)[dest:end], expected)
+            self.data[start + 6:start + 8] = bytes((4, 0xfe))
+
     def test_tower_scratch_space_and_permanent_records(self):
         streaks = ("wBattleTowerCurStreak", "wBattleTowerTopStreak",
                    "wBattleFactoryCurStreak", "wBattleFactoryTopStreak", "wBattlePoints")
