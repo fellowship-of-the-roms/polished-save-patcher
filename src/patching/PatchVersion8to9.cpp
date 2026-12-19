@@ -199,9 +199,9 @@ void Migration::prepareContinue() {
 	repairCenterWarpV9V10(it9, sym9);
 }
 
-/// Store the source snapshot in the backup and sign the v9 save.
+/// Mirror the converted game data and sign the v9 save.
 void Migration::finish() {
-	finishWithSourceBackup(sd, target, 9);
+	GameDataBlocks(sym9).finish(target, 9);
 }
 
 } // namespace

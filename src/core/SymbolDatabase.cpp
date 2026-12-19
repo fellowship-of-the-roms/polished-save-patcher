@@ -116,16 +116,12 @@ uint32_t SymbolDatabase::getSRAMAddress(const std::string& name) const {
 	return symbol->bank * SRAM_BANK_SIZE + symbol->address - SRAM_START_ADDRESS;
 }
 
-// Returns the the distance of the wram symbol from wOptions and adds it to the address of sOptions
-uint32_t SymbolDatabase::getOptionsAddress(const std::string& wram_symbol_name) const {
+uint32_t SymbolDatabase::getOptionsAddress(const std::string& wram_symbol_name, const std::string& block) const {
 	// check if symbol is in WRAM
 	if (!isWRAM(wram_symbol_name)) {
 		js_error <<  "Symbol " << wram_symbol_name << " is not in WRAM" << std::endl;
 		return 0;
 	}
-	// we need to find the equivalent SRAM address of the WRAM symbol
-	// this is done by adding the distance between the wram symbol and wOptions to sOptions
-
 	// get the address of the wOptions symbol
 	const Symbol* wOptions = getSymbol("wOptions");
 	if (wOptions == nullptr) {
@@ -143,7 +139,7 @@ uint32_t SymbolDatabase::getOptionsAddress(const std::string& wram_symbol_name) 
 	}
 
 	// calculate the absolute address of the options
-	return getSRAMAddress("sOptions") + distance;
+	return getSRAMAddress(block) + distance;
 }
 
 // Returns the the distance of the wram symbol from wPlayerData and adds it to the address of sPlayerData

@@ -20,7 +20,8 @@ class SavedTextTests(unittest.TestCase):
 
     def migrate(self, version, target, replacements):
         directory = ROOT / f"tests/verified-saves/MrKat-Save/v{version}"
-        data = bytearray(next(directory.glob("*.sav")).read_bytes())
+        filename = "Polished Crystal.sav" if version == 7 else "patched_save.sav"
+        data = bytearray((directory / filename).read_bytes())
         for name, raw in replacements.items():
             pos = address(self.layouts[version], name)
             data[pos:pos + len(raw)] = raw

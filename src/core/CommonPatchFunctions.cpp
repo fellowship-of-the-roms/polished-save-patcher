@@ -62,14 +62,47 @@ bool GameDataBlocks::verify(const SaveBinary& save) const {
 	return true;
 }
 
-void GameDataBlocks::writeChecksums(SaveBinary& save) const {
+void GameDataBlocks::finish(SaveBinary& target, uint16_t version) const {
+	// Recovery must load the final layout, including changes made after the initial copy.
+	// The two option headers and the separate Options3 bytes are outside this span.
+	SaveBinary::Iterator from(target, primary.begin);
+	SaveBinary::Iterator to(target, backup.begin);
+	to.copy(from, primary.end - primary.begin);
 	for (const auto& block : {primary, backup}) {
-		save.setWord(block.checksum, calculateSaveChecksum(save, block.begin, block.end));
+		target.setWord(block.checksum, calculateSaveChecksum(target, block.begin, block.end));
 	}
+	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, version);
+}
+
+bool validateSave(const SaveBinary& source, const SymbolDatabase& symbols) {
+	// CheckPrimarySaveFile and CheckBackupSaveFile accept both historical first markers.
+	const auto recognized = [&](const char* first, const char* second) {
+		constexpr uint8_t SAVE_CHECK_VALUE_1 = 97, SAVE_CHECK_VALUE_1_OLD = 99, SAVE_CHECK_VALUE_2 = 127;
+		const auto value = source.getByte(symbols.getSRAMAddress(first));
+		return (value == SAVE_CHECK_VALUE_1 || value == SAVE_CHECK_VALUE_1_OLD)
+			&& source.getByte(symbols.getSRAMAddress(second)) == SAVE_CHECK_VALUE_2;
+	};
+	if (!recognized("sCheckValue1", "sCheckValue2") && !recognized("sBackupCheckValue1", "sBackupCheckValue2")) {
+		js_error << "Neither save copy has the markers required for Continue." << std::endl;
+		return false;
+	}
+	if (!GameDataBlocks(symbols).verify(source)) {
+		js_error << "Re-save in the original game before patching." << std::endl;
+		return false;
+	}
+	if (source.getByte(symbols.getSRAMAddress("sWritingBackup")) == 1) {
+		js_error << "The save was interrupted while writing its backup. Re-save in the original game before patching." << std::endl;
+		return false;
+	}
+	if (source.getByte(symbols.getPokemonDataAddress("wPartyCount")) > pokemon_record::PARTY_LENGTH) {
+		js_error << "Invalid party count." << std::endl;
+		return false;
+	}
+	return true;
 }
 
 bool validateUpstairsSave(const SaveBinary& source, const SymbolDatabase& symbols) {
-	return GameDataBlocks(symbols).verify(source) && checkPokemonCenterUpstairs(source, symbols);
+	return validateSave(source, symbols) && checkPokemonCenterUpstairs(source, symbols);
 }
 
 bool checkPokemonCenterUpstairs(const SaveBinary& source, const SymbolDatabase& symbols) {
@@ -79,13 +112,6 @@ bool checkPokemonCenterUpstairs(const SaveBinary& source, const SymbolDatabase& 
 		return false;
 	}
 	return true;
-}
-
-void finishWithSourceBackup(SourceDest& sd, SaveBinary& target, uint16_t version) {
-	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, version);
-	const GameDataBlocks blocks(sd.destSym);
-	copyDataBlock(sd, blocks.primary.begin, blocks.backup.begin, blocks.primary.end - blocks.primary.begin);
-	blocks.writeChecksums(target);
 }
 
 // copy length bytes from source to dest

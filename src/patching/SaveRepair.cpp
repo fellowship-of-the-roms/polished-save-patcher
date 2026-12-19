@@ -21,9 +21,9 @@ bool SaveRepair::validate() const {
 		js_error << "Unsupported save version: " << std::hex << actual << std::endl;
 		return false;
 	}
-	return blocks.verify(target);
+	return validateSave(target, symbols);
 }
 
 void SaveRepair::finish() const {
-	blocks.writeChecksums(target);
+	GameDataBlocks(symbols).finish(target, version);
 }

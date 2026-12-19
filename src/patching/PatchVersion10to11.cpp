@@ -55,15 +55,6 @@ constexpr EventRange retainedEventRanges[] = {
 	{2240, 2258},  // End of the assigned v10 events
 };
 
-constexpr uint8_t SAVE_CHECK_VALUE_1 = 97;
-constexpr uint8_t SAVE_CHECK_VALUE_1_OLD = 99;
-constexpr uint8_t SAVE_CHECK_VALUE_2 = 127;
-
-/// Recognize either first marker accepted by Continue together with its second marker.
-bool hasSaveMarkers(uint8_t first, uint8_t second) {
-	return (first == SAVE_CHECK_VALUE_1 || first == SAVE_CHECK_VALUE_1_OLD) && second == SAVE_CHECK_VALUE_2;
-}
-
 /// Insert a zero at a bit index and repack the source flags, clearing the destination padding.
 void insertFlag(SaveBinary::Iterator& source, SaveBinary::Iterator& dest, uint32_t address,
 	unsigned insert, unsigned oldBits) {
@@ -120,7 +111,6 @@ struct Migration {
 	SaveBinary& source;
 	SaveBinary& target;
 	SymbolDatabase symbols{version11_sym_data, version11_sym_len};
-	GameDataBlocks gameData{symbols};
 	SaveBinary::Iterator input{source, 0};
 	SaveBinary::Iterator output{target, 0};
 
@@ -150,30 +140,7 @@ bool Migration::validate() const {
 		js_error << "The v3.3.0 migration requires a version 10 save." << std::endl;
 		return false;
 	}
-	if (!hasSaveMarkers(source.getByte(sram("sCheckValue1")), source.getByte(sram("sCheckValue2")))
-		&& !hasSaveMarkers(source.getByte(sram("sBackupCheckValue1")), source.getByte(sram("sBackupCheckValue2")))) {
-		js_error << "Neither save copy has the markers required for Continue." << std::endl;
-		return false;
-	}
-	if (!gameData.verify(source)) {
-		js_error << "Primary or backup checksum mismatch. Re-save in v3.2.3 before patching." << std::endl;
-		return false;
-	}
-	if (source.getByte(sram("sWritingBackup")) == 1) {
-		js_error << "The save was interrupted while writing its backup. Re-save in v3.2.3 before patching." << std::endl;
-		return false;
-	}
-	if (source.getByte(map("wMapGroup")) != MON_CENTER_2F_GROUP
-		|| source.getByte(map("wMapNumber")) != MON_CENTER_2F_MAP) {
-		js_error << "Save upstairs in a Pokemon Center near the stairs before patching to v3.3.0." << std::endl;
-		return false;
-	}
-	if (source.getByte(pokemon("wPartyCount")) > PARTY_LENGTH) {
-		js_error << "Invalid party count." << std::endl;
-		return false;
-	}
-
-	return true;
+	return validateUpstairsSave(source, symbols);
 }
 
 /// Insert Orange Arbok and the League Gate in their packed dex and Fly arrays.
@@ -348,9 +315,8 @@ void Migration::patchOptions() {
 	for (const auto name : {"sOptions3", "sBackupOptions3"}) {
 		target.setByte(sram(name), target.getByte(sram(name)) & ~NICKNAME_OPTIONS); // default nickname prompt
 	}
-	const auto textboxFlags = symbols.getOptionsAddress("wTextboxFlags") - sram("sOptions");
 	for (const auto name : {"sOptions", "sBackupOptions"}) {
-		const auto address = sram(name) + textboxFlags;
+		const auto address = symbols.getOptionsAddress("wTextboxFlags", name);
 		// PR #1390 uses a formerly unused saved bit for temporary menu text.
 		target.setByte(address, target.getByte(address) & ~NO_TEXT_PAUSE);
 	}
@@ -414,12 +380,7 @@ void Migration::patchBattleTower() {
 
 /// Mirror migrated primary game data, sign both copies and write the new big-endian version.
 void Migration::finish() {
-	// As in earlier migrations, make the backup agree with the migrated primary.
-	SaveBinary::Iterator primary(target, gameData.primary.begin);
-	output.seek(gameData.backup.begin);
-	output.copy(primary, gameData.primary.end - gameData.primary.begin);
-	gameData.writeChecksums(target);
-	target.setWordBE(SAVE_VERSION_ABS_ADDRESS, 11);
+	GameDataBlocks(symbols).finish(target, 11);
 }
 
 } // namespace

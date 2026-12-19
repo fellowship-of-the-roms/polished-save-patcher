@@ -148,26 +148,12 @@ void Migration::migrateRecordsAndOptions() {
 	js_info << "Copying from [sRTCStatusFlags, sLuckyIDNumber]" << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sRTCStatusFlags"), sym8.getSRAMAddress("sRTCStatusFlags"), sym7.getSRAMAddress("sLuckyIDNumber") + 2 - sym7.getSRAMAddress("sRTCStatusFlags"));
 
-	// copy from [sOptions, sGameData)
-	js_info <<  "Copying from [sOptions, sGameData)" << std::endl;
-	copyDataBlock(sd, sym7.getSRAMAddress("sOptions"), sym8.getSRAMAddress("sOptions"), sym7.getSRAMAddress("sGameData") - sym7.getSRAMAddress("sOptions"));
-
-	// Reset NUZLOCKE bit to off; this becomes the affection option.
-	js_info <<  "Resetting NUZLOCKE bit..." << std::endl;
-	it8.resetBit(sym8.getOptionsAddress("wInitialOptions"), AFFECTION_OPT); // previously NUZLOCKE_OPT
-
-	// Make sure wInitialOptions2 is clear in v8
-	js_info <<  "Clearing wInitialOptions2..." << std::endl;
-	it8.next();
-	it8.setByte(0);
-
-	// Set EVS_OPT_CLASSIC in wInitialOptions2 that is the lower two bits of wInitialOptions2 is 0b01
-	js_info <<  "Setting EVS_OPT_CLASSIC..." << std::endl;
-	it8.setBit(EVS_OPT_CLASSIC);
-
-	// Reset Initial Options so the game asks the player to set them again.
-	js_info <<  "Resetting Initial Options..." << std::endl;
-	it8.setBit(RESET_INIT_OPTS);
+	// Both headers stay at their v7 addresses. The Nuzlocke bit becomes Affection,
+	// and the new two-bit EV field takes the Classic value before option review.
+	for (const auto block : {"sOptions", "sBackupOptions"}) {
+		it8.resetBit(sym8.getOptionsAddress("wInitialOptions", block), AFFECTION_OPT);
+		it8.setByte(sym8.getOptionsAddress("wInitialOptions2", block), EVS_OPT_CLASSIC | (1 << RESET_INIT_OPTS));
+	}
 }
 
 /// Expand each object with its palette index and move the surrounding player state.
@@ -571,18 +557,8 @@ void Migration::migratePartyAndDayCare() {
 	}
 }
 
-/// Preserve the historical backup snapshot and collect Pokédex evidence from Hall of Fame teams.
+/// Collect Pokédex evidence from Hall of Fame teams before finalizing the backup.
 void Migration::migrateHallOfFame() {
-	// copy sCheckValue2
-	js_info <<  "Copy sCheckValue2..." << std::endl;
-	copyDataByte(sd, sym7.getSRAMAddress("sCheckValue2"), sym8.getSRAMAddress("sCheckValue2"));
-
-	// copy it8 Save to it8 Backup Save
-	js_info <<  "Copy Main Save to Backup Save..." << std::endl;
-	for (int i = 0; i < sym8.getSRAMAddress("sCheckValue2") + 1 - sym8.getSRAMAddress("sOptions"); i++) {
-		target.setByte(sym8.getSRAMAddress("sBackupOptions") + i, target.getByte(sym8.getSRAMAddress("sOptions") + i));
-	}
-
 	// copy from sHallOfFame to sHallOfFameEnd
 	js_info <<  "Copy from sHallOfFame to sHallOfFameEnd..." << std::endl;
 	copyDataBlock(sd, sym7.getSRAMAddress("sHallOfFame"), sym8.getSRAMAddress("sHallOfFame"), sym8.getSRAMAddress("sHallOfFameEnd") - sym8.getSRAMAddress("sHallOfFame"));
@@ -608,7 +584,7 @@ void Migration::patchDex() {
 /// Discard cached scene scripts and sign the v8 save.
 void Migration::finish() {
 	clearCachedSceneScripts(it8, sym8);
-	finishWithSourceBackup(sd, target, 8);
+	GameDataBlocks(sym8).finish(target, 8);
 }
 
 } // namespace

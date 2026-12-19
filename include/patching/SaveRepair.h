@@ -9,7 +9,7 @@ struct SaveRepair {
 
 	/// Require the selected repair's exact version and both source checksums.
 	bool validate() const;
-	/// Sign each copy independently after repairing the target.
+	/// Keep recovery data in sync with the repaired primary copy.
 	void finish() const;
 
 	SaveBinary& target;
@@ -20,5 +20,4 @@ private:
 	SaveRepair(const SaveBinary& source, SaveBinary& target, uint16_t version,
 	           const unsigned char* symbolData, size_t symbolLength);
 	const uint16_t version;
-	GameDataBlocks blocks{symbols};
 };

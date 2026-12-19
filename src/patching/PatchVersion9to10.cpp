@@ -32,17 +32,21 @@ struct Migration {
 
 /// Reverse the text-delay encoding and request the new initial options on Continue.
 void Migration::patchOptions() {
-	const auto address = sym10.getOptionsAddress("wOptions1");
-	const auto options = it10.getByte(address);
-	const uint8_t delay = options & TEXT_DELAY_MASK;
 	static constexpr const char* speeds[] = {"instant", "fast", "medium", "slow"};
 	static_assert(std::size(speeds) == TEXT_DELAY_MASK + 1);
-	js_info << "Text speed is set to " << speeds[delay] << "." << std::endl;
-	it10.setByte(address, (options & ~TEXT_DELAY_MASK) | (TEXT_DELAY_MASK - delay));
+	for (const auto block : {"sOptions", "sBackupOptions"}) {
+		const auto address = sym10.getOptionsAddress("wOptions1", block);
+		const auto options = it10.getByte(address);
+		const uint8_t delay = options & TEXT_DELAY_MASK;
+		if (address == sym10.getSRAMAddress("sOptions")) {
+			js_info << "Text speed is set to " << speeds[delay] << "." << std::endl;
+		}
+		it10.setByte(address, (options & ~TEXT_DELAY_MASK) | (TEXT_DELAY_MASK - delay));
 
-	const auto initialOptions = sym10.getOptionsAddress("wInitialOptions2");
-	it10.resetBit(initialOptions, NO_EXP_OPT);
-	it10.setBit(initialOptions, RESET_INIT_OPTS);
+		const auto initialOptions = sym10.getOptionsAddress("wInitialOptions2", block);
+		it10.resetBit(initialOptions, NO_EXP_OPT);
+		it10.setBit(initialOptions, RESET_INIT_OPTS);
+	}
 }
 
 /// Update Ralph's default Magikarp length while preserving player records.
@@ -86,9 +90,9 @@ void Migration::prepareContinue() {
 	repairCenterWarpV9V10(it10, sym10);
 }
 
-/// Store the source snapshot in the backup and sign the v10 save.
+/// Mirror the converted game data and sign the v10 save.
 void Migration::finish() {
-	finishWithSourceBackup(sd, target, 10);
+	GameDataBlocks(sym10).finish(target, 10);
 }
 
 } // namespace
