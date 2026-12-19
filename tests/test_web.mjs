@@ -42,12 +42,21 @@ function select(version, name = 'player.srm') {
 	input.files = [{ name, size: data.length, data }];
 	input.onchange();
 }
+const location = new URL('https://localhost/polished-save-patcher/');
 const document = {
-	body: new Element(), currentScript: { src: 'https://localhost/polished_save_patcher.js' },
+	body: new Element(), baseURI: location.href,
+	currentScript: { src: new URL('polished_save_patcher.js', location).href },
 	getElementById: control, querySelector: control, createElement: () => new Element()
 };
+// Exercise the loader's actual URL and streaming path without network access.
+// Newer Emscripten builds can omit support for Module.wasmBinary.
+async function fetchBuildAsset(url) {
+	const name = 'polished_save_patcher.wasm';
+	assert.equal(new URL(url, location).href, new URL(name, location).href);
+	return new Response(build(name), { headers: { 'Content-Type': 'application/wasm' } });
+}
 const page = vm.createContext({
-	document, console, TextEncoder, TextDecoder, setTimeout, clearTimeout, performance, Blob,
+	document, location, fetch: fetchBuildAsset, console, TextEncoder, TextDecoder, setTimeout, clearTimeout, performance, Blob,
 	URL: class extends URL {
 		static createObjectURL(blob) { const url = super.createObjectURL(blob); blobs.set(url, blob); return url; }
 		static revokeObjectURL(url) { blobs.delete(url); super.revokeObjectURL(url); }
@@ -64,7 +73,6 @@ select(7); // The file picker can finish before WebAssembly loads.
 assert.equal(control('patchButton').disabled, true);
 assert.equal(readers.length, 0);
 const module = page.Module;
-module.wasmBinary = build('polished_save_patcher.wasm');
 const ready = new Promise((resolve, reject) => {
 	const initialized = module.onRuntimeInitialized;
 	module.onRuntimeInitialized = () => { initialized(); resolve(); };

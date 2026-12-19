@@ -151,7 +151,7 @@ You can either build natively on Linux/macOS or use Windows with Emscripten. If 
 
 ## Development and regression checks
 
-Run these commands from the repository root with Python 3 and a C++17 toolchain. The web build also needs an active Emscripten environment and Node.js.
+Run these commands from the repository root with Python 3 and a C++17 toolchain. The web build needs an active Emscripten environment. Its offline tests use Node.js 18 or newer for the built-in `Response` and `Blob` APIs.
 
 ```sh
 make test
