@@ -369,7 +369,7 @@ uint16_t mapV7EventFlagToV8(uint16_t v7) {
 }
 
 // Converts a version 7 landmark to a version 8 landmark
-uint8_t mapV7LandmarkToV8(uint8_t v7) {
+std::optional<uint8_t> mapV7LandmarkToV8(uint8_t v7) {
 	static const std::unordered_map<uint8_t, uint8_t> indexMap = {
 		{0x00, 0x00},  // SPECIAL_MAP
 		{0x01, 0x01},  // NEW_BARK_TOWN
@@ -514,12 +514,12 @@ uint8_t mapV7LandmarkToV8(uint8_t v7) {
 		{0x8D, 0x8E},  // VALENCIA_ISLAND
 		{0x8E, 0x8F},  // NAVEL_ROCK
 		{0x8F, 0x90},  // FARAWAY_ISLAND
-
+		{0xFF, 0xFF},  // LANDMARK_EVENT
 	};
 
-	// Return the corresponding version 8 landmark or 0xFF if not found
 	const auto found = indexMap.find(v7);
-	return found != indexMap.end() ? found->second : 0xFF;
+	if (found == indexMap.end()) return std::nullopt;
+	return found->second;
 }
 
 // Converts a version 7 spawn to a version 8 spawn

@@ -6,6 +6,7 @@
 #include "core/SymbolDatabase.h"
 #include "core/PatcherConstants.h"
 #include "core/CommonPatchFunctions.h"
+#include <optional>
 
 namespace patchVersion7to8Namespace {
 	constexpr int NUM_OBJECT_STRUCTS = 13;
@@ -86,8 +87,8 @@ namespace patchVersion7to8Namespace {
 	/// Converts a version 7 event flag to a version 8 event flag.
 	uint16_t mapV7EventFlagToV8(uint16_t v7);
 
-	/// Converts a version 7 landmark to a version 8 landmark.
-	uint8_t mapV7LandmarkToV8(uint8_t v7);
+	/// An event location is a valid 0xff. A removed landmark has no destination.
+	std::optional<uint8_t> mapV7LandmarkToV8(uint8_t v7);
 
 	/// Converts a version 7 spawn to a version 8 spawn.
 	uint8_t mapV7SpawnToV8(uint8_t v7);

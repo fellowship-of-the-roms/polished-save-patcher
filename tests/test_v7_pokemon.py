@@ -161,6 +161,22 @@ class PokemonTests(unittest.TestCase):
         self.put("wFirstUnownSeen", bytes([0]))
         self.assertIn(UNOWN_A, self.dex(self.patch(), "Caught"))
 
+    def test_event_location_is_distinct_from_a_removed_landmark(self):
+        mon = bytearray(BOX_MON_SIZE)
+        mon[0], mon[21], mon[27] = RAIKOU, 1, 0xff
+        self.put("sBoxMons1", sign_box(mon))
+        self.put("wBreedMon1", bytes([RAIKOU]))
+        self.put("wBreedMon2", bytes([ENTEI]))
+        self.put("wPartyMon1CaughtLocation", b"\xff")  # LANDMARK_EVENT
+        self.put("wBreedMon1CaughtLocation", b"\x61")  # Celadon Outskirts was removed
+        self.put("wBreedMon2CaughtLocation", b"\x5f")  # Celadon City moved to 0x61
+        for version in (8, 11):
+            result = self.patch(version)
+            self.assertEqual(result[self.pos("wPartyMon1CaughtLocation", version)], 0xff)
+            self.assertEqual(result[self.pos("sBoxMons1AMon1CaughtLocation", version)], 0xff)
+            self.assertEqual(result[self.pos("wBreedMon1CaughtLocation", version)], 0)
+            self.assertEqual(result[self.pos("wBreedMon2CaughtLocation", version)], 0x61)
+
     def test_roamer_status_and_hall_of_fame_terminator(self):
         self.put("wRoamMon1", bytes((RAIKOU, 40, 11, 3, 60, 1, 2, 3, 4, 0, 0x40)))
         self.put("sHallOfFame", bytes((1, SUDOWOODO_V7, 0, 0, 0, 0x80)))

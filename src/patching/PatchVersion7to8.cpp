@@ -831,10 +831,10 @@ Mon convertStoredMon(const Mon& old) {
 	const auto location = mapV7LandmarkToV8(old.caughtlocation);
 	if (item == 0xff) js_error << "Unmapped held item " << std::hex << static_cast<int>(old.item) << std::endl;
 	if (ball == 0xff) js_error << "Unmapped caught ball " << std::hex << (old.caughtdata & CAUGHT_BALL_MASK) << std::endl;
-	if (location == 0xff) js_error << "Unmapped caught location " << std::hex << static_cast<int>(old.caughtlocation) << std::endl;
+	if (!location) js_warning << "Unmapped caught location " << std::hex << static_cast<int>(old.caughtlocation) << std::endl;
 	result.item = item == 0xff ? 0 : item;
 	result.caughtdata = (old.caughtdata & CAUGHT_TIME_MASK) | (ball == 0xff ? 0 : ball & CAUGHT_BALL_MASK);
-	result.caughtlocation = location == 0xff ? 0 : location;
+	result.caughtlocation = location.value_or(0); // SPECIAL_MAP, no location text
 	return result;
 }
 } // namespace
