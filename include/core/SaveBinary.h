@@ -5,13 +5,13 @@
 #include <vector>
 #include <cstdint>
 
-// This class is used to store the save binary data. The save file is 2Mib in size.
-// it can be initiated by inputing the path to the save file.
+// Preserve the complete SRAM image, including any emulator-specific trailer.
 
 class SaveBinary {
 public:
 	// Constructor
 	SaveBinary(const std::string& saveFilePath);
+	bool loaded() const { return !m_data.empty(); }
 	// Destructor
 	~SaveBinary();
 	// Get the byte at the specified address
@@ -31,7 +31,7 @@ public:
 	// unlock the class to allow modification
 	void unlock();
 	// save the data to the specified file
-	void save(const std::string& saveFilePath) const;
+	[[nodiscard]] bool save(const std::string& saveFilePath) const;
 
 	// Iterator for the save binary data
 	class Iterator {

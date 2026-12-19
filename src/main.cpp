@@ -13,9 +13,11 @@
 #include "core/Logging.h"
 #include <iostream>
 #include <iterator>
-#include <cstring>
-#include <stdexcept>
-#ifndef CLI_VERSION
+#ifdef CLI_VERSION
+#include <charconv>
+#include <filesystem>
+#include <string_view>
+#else
 #include <emscripten/bind.h>
 #endif
 
@@ -85,13 +87,25 @@ bool repair(SaveBinary& source, SaveBinary& destination, int type) {
 
 /// Load the input, apply a release chain or one-off repair, and write only on success.
 bool patch_save(const std::string& old_save_path, const std::string& new_save_path, int target_version, int dev_type = 0) {
+#ifdef CLI_VERSION
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(old_save_path, error)) {
+		js_error << "Cannot read save file: " << old_save_path << std::endl;
+		return false;
+	}
+	if (std::filesystem::equivalent(old_save_path, new_save_path, error)) {
+		js_error << "Choose a separate output file to keep the original save." << std::endl;
+		return false;
+	}
+#endif
 	SaveBinary source(old_save_path);
+	if (!source.loaded()) return false;
 	SaveBinary destination = source;
 	const bool success = dev_type == 0 ? migrate(source, destination, target_version)
 	                                   : repair(source, destination, dev_type);
 	if (!success) return false;
 	js_info << "Saving file..." << std::endl;
-	destination.save(new_save_path);
+	if (!destination.save(new_save_path)) return false;
 	js_info << "File saved successfully!" << std::endl;
 	return true;
 }
@@ -110,7 +124,7 @@ emscripten::val patch_save_js(const std::string &old_save_path, const std::strin
 /// Read the big-endian save version for the browser target selector.
 uint16_t get_save_version(const std::string &old_save_path) {
 	SaveBinary oldSave(old_save_path);
-	return oldSave.getWordBE(SAVE_VERSION_ABS_ADDRESS);
+	return oldSave.loaded() ? oldSave.getWordBE(SAVE_VERSION_ABS_ADDRESS) : 0;
 }
 
 #ifndef CLI_VERSION
@@ -123,18 +137,14 @@ EMSCRIPTEN_BINDINGS(patch_save_module) {
 }
 #endif
 
-static int usage(char* a0) {
-	char* p = strrchr(a0, '/');
-	if (!p) p = strrchr(a0, '\\');
-	if (!p) p = a0;
-	else *(p++) = 0;
-	js_info << "usage: ";
-	js_info << p;
-	js_info << " oldsave.sav newsave.sav [target_version]" << std::endl;
-	js_info << "patches oldsave.sav to target_version (default: latest patchversion) and saves" << std::endl;
-	js_info << "it as newsave.sav" << std::endl;
+#ifdef CLI_VERSION
+static int usage(const char* program) {
+	js_info << "usage: " << std::filesystem::path(program).filename().string()
+		<< " oldsave.sav newsave.sav [target_version]" << std::endl;
+	js_info << "Choose a separate output file. The default target is save version " << LATEST_SAVE_VERSION << "." << std::endl;
 	return 1;
 }
+#endif
 
 int main(int argc, char* argv[]) {
 	js_info << "PolishedCrystal Save Patcher Version: " << EMSCRIPTEN_PATCHER_VERSION << std::endl;
@@ -142,13 +152,13 @@ int main(int argc, char* argv[]) {
 	js_error << "This program is intended to be run in a browser using Emscripten." << std::endl;
 	return 1;
 #else
-	if (argc < 3) return usage(argv[0]);
+	if (argc != 3 && argc != 4) return usage(argv[0]);
 	int targetVersion = LATEST_SAVE_VERSION;
-	if (argc >= 4) {
-		try {
-			targetVersion = std::stoi(argv[3]);
-		}
-		catch (const std::exception&) {
+	if (argc == 4) {
+		const std::string_view arg(argv[3]);
+		const auto end = arg.data() + arg.size();
+		const auto parsed = std::from_chars(arg.data(), end, targetVersion);
+		if (parsed.ec != std::errc{} || parsed.ptr != end) {
 			js_error << "Invalid target version: " << argv[3] << std::endl;
 			return usage(argv[0]);
 		}

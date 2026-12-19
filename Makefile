@@ -203,6 +203,7 @@ test-verified-saves:
 test-fixtures: test-verified-saves
 
 test: test-verified-saves
+	python3 tests/test_cli.py
 	python3 tests/test_recovery.py
 	python3 tests/test_v7_progress.py
 	python3 tests/test_v7_pikachu.py

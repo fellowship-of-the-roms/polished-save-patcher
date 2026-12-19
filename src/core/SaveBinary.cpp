@@ -17,6 +17,10 @@ SaveBinary::SaveBinary(const std::string& saveFilePath) : m_locked(false) {
 	// Read the file size
 	file.seekg(0, std::ios::end);
 	auto fileSize = file.tellg();
+	if (fileSize < 0 || static_cast<uint64_t>(fileSize) > m_data.max_size()) {
+		js_error << "Cannot determine a readable save size for " << saveFilePath << std::endl;
+		return;
+	}
 	if (fileSize < MIN_SAVE_SIZE) {
 		js_error <<  "Save file size is too small: " << saveFilePath << ". Expected minimum size: " << MIN_SAVE_SIZE << ", Actual size: " << fileSize << std::endl;
 		file.close();
@@ -26,8 +30,10 @@ SaveBinary::SaveBinary(const std::string& saveFilePath) : m_locked(false) {
 	// Resize buffer and read the file
 	m_data.resize(fileSize);
 	file.seekg(0, std::ios::beg);
-	file.read(reinterpret_cast<char*>(m_data.data()), m_data.size());
-	file.close();
+	if (!file.read(reinterpret_cast<char*>(m_data.data()), m_data.size())) {
+		m_data.clear();
+		js_error << "Failed to read the complete save file: " << saveFilePath << std::endl;
+	}
 }
 
 // Destructor
@@ -119,16 +125,21 @@ void SaveBinary::unlock() {
 }
 
 // save the data to the specified file
-void SaveBinary::save(const std::string& saveFilePath) const {
+bool SaveBinary::save(const std::string& saveFilePath) const {
 	// Open the file
 	std::ofstream file(saveFilePath, std::ios::binary);
 	if (!file.is_open()) {
 		js_error <<  "Failed to open save file: " << saveFilePath << std::endl;
-		return;
+		return false;
 	}
 	// Write the data
 	file.write(reinterpret_cast<const char*>(m_data.data()), m_data.size());
 	file.close();
+	if (!file) {
+		js_error << "Failed to write the complete save file: " << saveFilePath << std::endl;
+		return false;
+	}
+	return true;
 }
 
 // Iterator constructor
