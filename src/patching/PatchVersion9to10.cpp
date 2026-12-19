@@ -223,6 +223,7 @@ bool patchVersion9to10(SaveBinary& save9, SaveBinary& save10) {
 			{2271, 2271, 2084}, // EVENT_RICH_BOY_TOBIN => EVENT_CELADON_GAME_CORNER_RICH_BOY_TOBIN
 			{2272, 2272, 1174}, // EVENT_BEAT_RICH_BOY_TOBIN
 		};
+		static_assert(validEventRanges(ranges, NUM_EVENTS));
 		return mapEventFlag(ranges, v9);
 	}
 

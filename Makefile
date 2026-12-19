@@ -204,6 +204,7 @@ test-fixtures: test-verified-saves
 
 test: test-verified-saves
 	python3 tests/test_recovery.py
+	python3 tests/test_v7_progress.py
 	python3 tests/test_v7_pikachu.py
 	python3 tests/test_v8_registered_items.py
 	python3 tests/test_saved_text.py

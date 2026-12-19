@@ -30,7 +30,6 @@ struct Migration {
 	void patchPlayerData();
 	void patchMapAndPokemon();
 	void patchRegisteredItems();
-	void clearRetiredPlayerData();
 	void prepareContinue();
 	void finish();
 };
@@ -48,32 +47,19 @@ void Migration::clearClockPadding() {
 
 /// Translate key item IDs into the expanded v9 pocket.
 void Migration::patchKeyItems() {
-	// Clear v9 wKeyItems space
-	js_info << "Clearing v9 wKeyItems space..." << std::endl;
-	clearDataBlock(sd, sym9.getPlayerDataAddress("wKeyItems"), sym9.getPlayerDataAddress("wKeyItemsEnd") - sym9.getPlayerDataAddress("wKeyItems"));
-
-	// Copy v8 wKeyItems to v9 wKeyItems
-	js_info << "Copying v8 wKeyItems to v9 wKeyItems..." << std::endl;
-	copyDataBlock(sd, sym8.getPlayerDataAddress("wKeyItems"), sym9.getPlayerDataAddress("wKeyItems"), sym8.getPlayerDataAddress("wKeyItemsEnd") - sym8.getPlayerDataAddress("wKeyItems"));
-
-	js_info << "Patching wKeyItems..." << std::endl;
-	it8.seek(sym8.getPlayerDataAddress("wKeyItems"));
-	it9.seek(sym9.getPlayerDataAddress("wKeyItems"));
-	for (int i = 0; i < NUM_KEY_ITEMS_V9; i++) {
-		uint8_t key_item_v8 = it8.getByte();
-		if (key_item_v8 == 0x00) {
-			break;
+	// Reserve the final byte for the terminator, even when the pocket is full.
+	const auto end = sym8.getPlayerDataAddress("wKeyItemsEnd");
+	auto dest = sym9.getPlayerDataAddress("wKeyItems");
+	clearDataBlock(sd, dest, sym9.getPlayerDataAddress("wKeyItemsEnd") - dest);
+	for (auto pos = sym8.getPlayerDataAddress("wKeyItems"); pos + 1 < end; ++pos) {
+		const auto item = source.getByte(pos);
+		if (!item) break;
+		const auto mapped = mapV8KeyItemToV9(item);
+		if (mapped == 0xff) {
+			js_warning << "Skipping invalid key item " << static_cast<int>(item) << "." << std::endl;
+			continue;
 		}
-		uint8_t key_item_v9 = mapV8KeyItemToV9(key_item_v8);
-		if (key_item_v9 == 0xFF) {
-			js_error << "Key Item " << std::hex << key_item_v9 << " not found in version 9 key item list." << std::endl;
-		}
-		else if (key_item_v8 != key_item_v9) {
-			it9.setByte(key_item_v9);
-			js_info << "Key Item " << std::hex << static_cast<int>(key_item_v8) << " converted to " << std::hex << static_cast<int>(key_item_v9) << std::endl;
-		}
-		it8.next();
-		it9.next();
+		target.setByte(dest++, mapped);
 	}
 }
 
@@ -101,9 +87,9 @@ void Migration::patchPlayerData() {
 	js_info << "Copying [wCurBox, wEmotePal]" << std::endl;
 	copyDataBlock(sd, sym8.getPlayerDataAddress("wCurBox"), sym9.getPlayerDataAddress("wCurBox"), sym8.getPlayerDataAddress("wEmotePal") + 1 - sym8.getPlayerDataAddress("wCurBox"));
 
-	// Clear (64 unused bytes + 5 candy bytes) after wEmotePal
-	js_info << "Clearing (64 unused bytes + 5 candy bytes) after wEmotePal" << std::endl;
-	clearDataBlock(sd, sym9.getPlayerDataAddress("wEmotePal") + 1, 69);
+	// Clear the padding and new candy counts, stopping before the saved wings.
+	const auto padding = sym9.getPlayerDataAddress("wEmotePal") + 1;
+	clearDataBlock(sd, padding, sym9.getPlayerDataAddress("wWingAmounts") - padding);
 
 	// Copy from [wWingAmounts, wHiddenGrottoContents)
 	js_info << "Copying [wWingAmounts, wHiddenGrottoContents)" << std::endl;
@@ -184,12 +170,6 @@ void Migration::patchRegisteredItems() {
 	}
 }
 
-/// Clear the old Nuzlocke landmark flags after the overlapping source fields have been copied.
-void Migration::clearRetiredPlayerData() {
-	const auto oldFlags = sym8.getPlayerDataAddress("wHiddenGrottoContents") - RETIRED_LANDMARK_FLAG_BYTES;
-	clearDataBlock(sd, oldFlags, RETIRED_LANDMARK_FLAG_BYTES);
-}
-
 /// Reset the leader events and cached scripts and repair the upstairs return warp.
 void Migration::prepareContinue() {
 	fixVersion9PGOBattleEventNamespace::clearLeaderEvents(it9, sym9.getPlayerDataAddress("wEventFlags"));
@@ -216,7 +196,6 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 	migration.patchPlayerData();
 	migration.patchMapAndPokemon();
 	migration.patchRegisteredItems();
-	migration.clearRetiredPlayerData();
 	migration.prepareContinue();
 	saved_text::repairV7TrendyPhrase(save9, migration.sym9);
 	saved_text::repairV7Stars(save9, migration.sym9);
@@ -243,6 +222,7 @@ bool patchVersion8to9(SaveBinary& save8, SaveBinary& save9) {
 			{2050, 2201, 2050}, // EVENT_KURTS_HOUSE_GRANDDAUGHTER_1 through MAGNET_TUNNEL_TM_GYRO_BALL
 			{2203, 2237, 2203}, // EVENT_GOT_CLEAR_AMULET_IN_AZALEA through VIOLET_CEMETERY_CARETAKER
 		};
+		static_assert(validEventRanges(ranges, NUM_EVENTS));
 		return mapEventFlag(ranges, v8);
 	}
 

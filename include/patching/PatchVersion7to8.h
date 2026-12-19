@@ -12,12 +12,10 @@ namespace patchVersion7to8Namespace {
 	constexpr int OBJECT_PALETTE_V7 = 0x06;
 	constexpr int OBJECT_LENGTH_V7 = 0x21;
 	constexpr int OBJECT_LENGTH_V8 = 0x22;
-	constexpr int NUM_KEY_ITEMS_V7 = 0x1D;
+	constexpr int NUM_KEY_ITEMS_V7 = 30; // zero-based, ending at TYPE_CHART ($1d)
 	constexpr int NUM_APRICORNS = 0x07;
 	constexpr int NUM_EVENTS = 0x8ff;
 	constexpr int NUM_FRUIT_TREES_V7 = 0x23;
-	constexpr int NUM_FRUIT_TREES_V8 = 0x2e;
-	constexpr int NUM_LANDMARKS_V8 = 0x91;
 	constexpr int CONTACT_LIST_SIZE_V7 = 30;
 	constexpr int NUM_PHONE_CONTACTS_V8 = 0x25;
 	constexpr int NUM_SPAWNS_V7 = 30;
@@ -126,9 +124,6 @@ namespace patchVersion7to8Namespace {
 
 	/// Migrate the newbox box data from version 7 to version 8.
 	void migrateBoxData(SourceDest& sd, const std::string& prefix);
-
-	/// Remap item IDs and preserve quantities in a counted inventory list.
-	void convertItemList(SourceDest& sd, uint32_t numItemsAddr7, uint32_t itemsAddr7, uint32_t numItemsAddr8, uint32_t itemsAddr8, const std::string& itemListName);
 
 	/// Helper to map a map group/number pair.
 	void mapAndWriteMapGroupNumber(SourceDest& sd, uint32_t mapGroupAddr7, uint32_t mapGroupAddr8, uint32_t mapNumberAddr7, uint32_t mapNumberAddr8, const std::string& mapName);

@@ -4,7 +4,6 @@
 #include "core/SaveBinary.h"
 
 namespace patchVersion8to9Namespace {
-	constexpr int NUM_KEY_ITEMS_V9 = 0x26;
 	constexpr uint16_t INVALID_EVENT_FLAG = -1;
 	constexpr int NUM_EVENTS = 0x8ff;
 	/// Translate a v8 event ID to v9, returning INVALID_EVENT_FLAG for an unmapped ID.

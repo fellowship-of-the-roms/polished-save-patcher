@@ -29,7 +29,7 @@ struct Migration {
 	void migrateBoxes();
 	void migrateRecordsAndOptions();
 	void migratePlayerObjects();
-	void migrateInventory();
+	bool migrateInventory();
 	void migrateScenesAndEvents();
 	void migratePlayerProgress();
 	void migrateMapData();
@@ -60,8 +60,8 @@ void Migration::rebuildDexFlags(const char* name, const std::vector<uint16_t>& r
 	clearDataBlock(sd, dest, flag_array(NUM_UNIQUE_POKEMON_V8));
 	for (uint16_t bit = 0; bit < NUM_POKEMON_V7; ++bit) {
 		if (!isFlagBitSet(it7, oldFlags, bit)) continue;
-		const uint16_t mappedBit = mapV7PkmnToV8(bit + 1) - 1;
-		if (mappedBit != INVALID_SPECIES) setFlagBit(it8, dest, mappedBit);
+		const auto species = mapV7PkmnToV8(bit + 1);
+		if (species != INVALID_SPECIES) setFlagBit(it8, dest, species - 1);
 	}
 	for (const auto species : recorded) setFlagBit(it8, dest, static_cast<uint16_t>(species - 1));
 }
@@ -230,52 +230,58 @@ void Migration::migratePlayerObjects() {
 }
 
 /// Convert the key-item bitset and remap bag and PC item IDs.
-void Migration::migrateInventory() {
+bool Migration::migrateInventory() {
 	// copy from [wTMsHMs, wTMsHMsEnd)
 	js_info <<  "Copying from [wTMsHMs, wTMsHMsEnd)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wTMsHMs"), sym8.getPlayerDataAddress("wTMsHMs"), sym7.getPlayerDataAddress("wTMsHMsEnd") - sym7.getPlayerDataAddress("wTMsHMs"));
 
-	// clear save 8 wKeyItems
-	js_info <<  "Clearing save 8 [wKeyItems, wKeyItemsEnd)" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wKeyItems"), sym8.getPlayerDataAddress("wKeyItemsEnd") - sym8.getPlayerDataAddress("wKeyItems"));
-
-	js_info <<  "Patching wKeyItems..." << std::endl;
-	it7.seek(sym7.getPlayerDataAddress("wKeyItems"));
-	it8.seek(sym8.getPlayerDataAddress("wKeyItems"));
-	// it7 wKeyItems is a bit flag array of NUM_KEY_ITEMS_V7 bits. If v7 bit is set, lookup the bit index in the map and write the index to the next byte in it8.
-	for (int i = 0; i < NUM_KEY_ITEMS_V7; i++) {
-		// check if the bit is set
-		if (isFlagBitSet(it7, sym7.getPlayerDataAddress("wKeyItems"), i)) {
-			// get the key item index is equal to the bit index
-			uint8_t keyItemIndex = i;
-			// map the version 7 key item to the version 8 key item
-			uint8_t keyItemIndexV8 = mapV7KeyItemToV8(keyItemIndex);
-			// if the key item is found write to the next byte in it8.
-			if (keyItemIndexV8 != 0xFF) {
-				// print found key itemv7 and converted key itemv8
-				if (keyItemIndex != keyItemIndexV8){
-					js_info <<  "Key Item " << std::hex << static_cast<int>(keyItemIndex) << " converted to " << std::hex << static_cast<int>(keyItemIndexV8) << std::endl;
-				}
-				it8.setByte(keyItemIndexV8);
-				it8.next();
-			} else {
-				// warn we couldn't find v7 key item in v8
-				js_error <<  "Key Item " << std::hex << keyItemIndex << " not found in version 8 key item list." << std::endl;
-			}
-		}
+	// The v7 bitset becomes a zero-terminated list of one-based item IDs.
+	const auto oldKeys = sym7.getPlayerDataAddress("wKeyItems");
+	const auto newKeys = sym8.getPlayerDataAddress("wKeyItems");
+	clearDataBlock(sd, newKeys, sym8.getPlayerDataAddress("wKeyItemsEnd") - newKeys);
+	auto nextKey = newKeys;
+	for (int bit = 0; bit < NUM_KEY_ITEMS_V7; ++bit) {
+		if (!isFlagBitSet(it7, oldKeys, bit)) continue;
+		const auto key = mapV7KeyItemToV8(bit);
+		if (key != 0xff) target.setByte(nextKey++, key);
 	}
-	// write 0x00 to the end of wKeyItems
-	it8.setByte(0x00);
 
-	convertItemList(sd, sym7.getPlayerDataAddress("wNumItems"), sym7.getPlayerDataAddress("wItems"), sym8.getPlayerDataAddress("wNumItems"), sym8.getPlayerDataAddress("wItems"), "wItems");
-	convertItemList(sd, sym7.getPlayerDataAddress("wNumMedicine"), sym7.getPlayerDataAddress("wMedicine"), sym8.getPlayerDataAddress("wNumMedicine"), sym8.getPlayerDataAddress("wMedicine"), "wMedicine");
-	convertItemList(sd, sym7.getPlayerDataAddress("wNumBalls"), sym7.getPlayerDataAddress("wBalls"), sym8.getPlayerDataAddress("wNumBalls"), sym8.getPlayerDataAddress("wBalls"), "wBalls");
-	convertItemList(sd, sym7.getPlayerDataAddress("wNumBerries"), sym7.getPlayerDataAddress("wBerries"), sym8.getPlayerDataAddress("wNumBerries"), sym8.getPlayerDataAddress("wBerries"), "wBerries");
-	convertItemList(sd, sym7.getPlayerDataAddress("wNumPCItems"), sym7.getPlayerDataAddress("wPCItems"), sym8.getPlayerDataAddress("wNumPCItems"), sym8.getPlayerDataAddress("wPCItems"), "wPCItems");
+	// Each counted pocket ends with a single $ff after its (item, quantity) pairs.
+	// Never interpret that byte or the following pocket as another entry.
+	struct Pocket { const char *count, *items, *end; };
+	static constexpr Pocket pockets[] = {
+		{"wNumItems", "wItems", "wItemsEnd"},
+		{"wNumMedicine", "wMedicine", "wMedicineEnd"},
+		{"wNumBalls", "wBalls", "wBallsEnd"},
+		{"wNumBerries", "wBerries", "wBerriesEnd"},
+		{"wNumPCItems", "wPCItems", "wPCItemsEnd"},
+	};
+	for (const auto& pocket : pockets) {
+		const auto count = source.getByte(sym7.getPlayerDataAddress(pocket.count));
+		const auto from = sym7.getPlayerDataAddress(pocket.items);
+		const auto to = sym8.getPlayerDataAddress(pocket.items);
+		const auto bytes = count * 2u;
+		if (from + bytes >= sym7.getPlayerDataAddress(pocket.end) || to + bytes >= sym8.getPlayerDataAddress(pocket.end)) {
+			js_error << "Invalid item count in " << pocket.items << "." << std::endl;
+			return false;
+		}
+		target.setByte(sym8.getPlayerDataAddress(pocket.count), count);
+		for (unsigned offset = 0; offset < bytes; offset += 2) {
+			const auto item = mapV7ItemToV8(source.getByte(from + offset));
+			if (item == 0xff) {
+				js_error << "Invalid item in " << pocket.items << "." << std::endl;
+				return false;
+			}
+			target.setByte(to + offset, item);
+			target.setByte(to + offset + 1, source.getByte(from + offset + 1));
+		}
+		target.setByte(to + bytes, 0xff);
+	}
 
 	// copy from [wApricorns, wApricorns + NUM_APRICORNS)
 	js_info << "Copying from [wApricorns, wApricorns + NUM_APRICORNS)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wApricorns"), sym8.getPlayerDataAddress("wApricorns"), NUM_APRICORNS);
+	return true;
 }
 
 /// Move persistent scenes, translate event IDs and initialize the Navel Rock event.
@@ -321,13 +327,14 @@ void Migration::migratePlayerProgress() {
 	js_info <<  "Set wLoadedObjPal0-7 to -1..." << std::endl;
 	fillDataBlock(sd, sym8.getPlayerDataAddress("wLoadedObjPal0"), 8, 0xFF);
 
-	// clear 70 bytes after wEmotePal
-	js_info << "Clear 70 bytes after wEmotePal..." << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wEmotePal") + 1, 70);
+	// The new wing counters overlap the v7 Celebi event and its padding.
+	const auto emote = sym8.getPlayerDataAddress("wEmotePal");
+	clearDataBlock(sd, emote, sym8.getPlayerDataAddress("wCelebiEvent") - emote);
 
 	// copy from [wCelebiEvent, wCurMapCallbacksPointer]
 	js_info <<  "Copy from [wCel***Event, wCurMapCallbacksPointer]" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wCelebiEvent"), sym8.getPlayerDataAddress("wCelebiEvent"), sym7.getPlayerDataAddress("wCurMapCallbacksPointer") + 2 - sym7.getPlayerDataAddress("wCelebiEvent"));
+	it8.setByte(sym8.getPlayerDataAddress("wDailyTrainerHouseOpponent"), 0); // previously unused
 
 	// clear byte before wDecoBed
 	js_info << "Clear unused byte before wDecoBed..." << std::endl;
@@ -337,48 +344,32 @@ void Migration::migratePlayerProgress() {
 	js_info <<  "Copy from wDecoBed to wFruitTreeFlags..." << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wDecoBed"), sym8.getPlayerDataAddress("wDecoBed"), sym7.getPlayerDataAddress("wFruitTreeFlags") - sym7.getPlayerDataAddress("wDecoBed"));
 
-	// Copy wFruitTreeFlags
-	js_info <<  "Copy wFruitTreeFlags..." << std::endl;
-	copyDataBlock(sd, sym7.getPlayerDataAddress("wFruitTreeFlags"), sym8.getPlayerDataAddress("wFruitTreeFlags"), flag_array(NUM_FRUIT_TREES_V7));
-
-	// clear 19 bytes after wFruitTreeFlags
-	js_info << "Clear 19 bytes after wFruitTreeFlags..." << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wFruitTreeFlags") + flag_array(NUM_FRUIT_TREES_V8), 19);
-
-	// Clear wNuzlockeLandmarkFlags
-	js_info <<  "Clear wNuzlockeLandmarkFlags..." << std::endl;
-	clearDataBlock(sd, it8.getAddress(), flag_array(NUM_LANDMARKS_V8));
-
-	// Clear from [wHiddenGrottoContents, wCurHiddenGrotto]
-	js_info <<  "Clear from [wHiddenGrottoContents, wCurHiddenGrotto]" << std::endl;
-	clearDataBlock(sd, sym8.getPlayerDataAddress("wHiddenGrottoContents"), sym8.getPlayerDataAddress("wCurHiddenGrotto") + 1 - sym8.getPlayerDataAddress("wHiddenGrottoContents"));
+	// Trees 36–46 are new. Old padding and Nuzlocke flags must not mark them
+	// harvested. Reset the retired landmark flags and changed grotto records too.
+	const auto oldTrees = sym7.getPlayerDataAddress("wFruitTreeFlags");
+	const auto newTrees = sym8.getPlayerDataAddress("wFruitTreeFlags");
+	clearDataBlock(sd, newTrees, sym8.getPlayerDataAddress("wCurHiddenGrotto") + 1 - newTrees);
+	for (int bit = 0; bit < NUM_FRUIT_TREES_V7; ++bit) {
+		if (isFlagBitSet(it7, oldTrees, bit)) setFlagBit(it8, newTrees, bit);
+	}
 
 	// copy from [wLuckyNumberDayBuffer, wPhoneList)
 	js_info <<  "Copy from [wLuckyNumberDayBuffer, wPhoneList)" << std::endl;
 	copyDataBlock(sd, sym7.getPlayerDataAddress("wLuckyNumberDayBuffer"), sym8.getPlayerDataAddress("wLuckyNumberDayBuffer"), sym7.getPlayerDataAddress("wPhoneList") - sym7.getPlayerDataAddress("wLuckyNumberDayBuffer"));
+	mapAndWriteMapGroupNumber(sd, sym7.getPlayerDataAddress("wYanmaMapGroup"), sym8.getPlayerDataAddress("wYanmaMapGroup"),
+		sym7.getPlayerDataAddress("wYanmaMapNumber"), sym8.getPlayerDataAddress("wYanmaMapNumber"), "wYanmaMap");
 
 	// Clear v8 wPhoneList
 	js_info <<  "Clear wPhoneList..." << std::endl;
 	clearDataBlock(sd, sym8.getPlayerDataAddress("wPhoneList"), flag_array(NUM_PHONE_CONTACTS_V8));
 
-	// wPhoneList has been converted to a bit flag array in version 8.
-	// for each byte in v7 up to CONTACT_LIST_SIZE_V7, if the byte is non-zero, set the corresponding bit in v8
-	js_info <<  "Patching wPhoneList..." << std::endl;
-	it7.seek(sym7.getPlayerDataAddress("wPhoneList"));
-	it8.seek(sym8.getPlayerDataAddress("wPhoneList"));
+	// Deleted contacts leave holes. Only valid IDs can index the v8 bit array.
+	const auto contacts = sym7.getPlayerDataAddress("wPhoneList");
 	for (int i = 0; i < CONTACT_LIST_SIZE_V7; i++) {
-		// check if the byte is non-zero
-		if (it7.getByte() != 0x00) {
-			// map the version 7 contact to the version 8 contact
-			uint8_t contactIndexV8 = it7.getByte();
-			// print found contact v7 index
-			js_info <<  "Found Contact Index " << std::hex << static_cast<int>(contactIndexV8) << std::endl;
-			// seek to the byte containing the bit
-			contactIndexV8--; // bit index starts at 0 not 1
-			// set the bit
-			setFlagBit(it8, sym8.getPlayerDataAddress("wPhoneList"), contactIndexV8);
+		const auto id = source.getByte(contacts + i);
+		if (id && id <= NUM_PHONE_CONTACTS_V8) {
+			setFlagBit(it8, sym8.getPlayerDataAddress("wPhoneList"), id - 1);
 		}
-		it7.next();
 	}
 
 	// clear unused byte after wPhoneList (wPhoneListEnd)
@@ -597,7 +588,7 @@ bool patchVersion7to8(SaveBinary& save7, SaveBinary& save8) {
 	migration.migrateBoxes();
 	migration.migrateRecordsAndOptions();
 	migration.migratePlayerObjects();
-	migration.migrateInventory();
+	if (!migration.migrateInventory()) return false;
 	migration.migrateScenesAndEvents();
 	migration.migratePlayerProgress();
 	migration.migrateMapData();
@@ -653,50 +644,6 @@ void migrateBoxData(SourceDest &sd, const std::string &prefix) {
 			sd.destSave.setByte(theme_v8);
 		}
 	}
-}
-
-// a helper function to convert item lists
-void convertItemList(SourceDest &sd, uint32_t numItemsAddr7, uint32_t itemsAddr7, uint32_t numItemsAddr8, uint32_t itemsAddr8, const std::string &itemListName){
-	js_info << "Copy " << itemListName << "..." << std::endl;
-
-	// Set iterators to the number-of-items address
-	sd.sourceSave.seek(numItemsAddr7);
-	uint8_t numItemsV7 = sd.sourceSave.getByte();
-	uint8_t numItemsV8 = 0;
-	sd.destSave.setByte(numItemsAddr8, numItemsV7);
-	sd.sourceSave.next();
-	sd.destSave.next();
-
-	js_info << "Patching " << itemListName << "..." << std::endl;
-	for (int i = 0; i < numItemsV7 + 1; i++) {
-		uint8_t itemIDV7 = sd.sourceSave.getByte();
-		sd.sourceSave.next();
-		if (itemIDV7 == 0xFF) {
-			sd.destSave.setByte(0xFF);
-			break;
-		}
-
-		uint8_t itemIDV8 = mapV7ItemToV8(itemIDV7);
-		if (itemIDV8 != 0xFF) {
-			if (itemIDV7 != itemIDV8) {
-				js_info << "Item " << std::hex << static_cast<int>(itemIDV7) << " converted to " << std::hex << static_cast<int>(itemIDV8) << std::endl;
-			}
-			numItemsV8++;
-			sd.destSave.setByte(itemIDV8);
-			sd.destSave.next();
-			// copy quantity
-			sd.destSave.setByte(sd.sourceSave.getByte());
-			sd.sourceSave.next();
-			sd.destSave.next();
-		} else {
-			js_error << "Item " << std::hex << static_cast<int>(itemIDV7) << " not found in version 8 item list." << std::endl;
-			// skip quantity
-			sd.sourceSave.next();
-			sd.destSave.next();
-		}
-	}
-	// Update number of items in v8
-	sd.destSave.setByte(numItemsAddr8, numItemsV8);
 }
 
 // Helper to map a map group/number pair
