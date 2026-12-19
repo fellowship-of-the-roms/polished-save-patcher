@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify v11 option/facility assumptions against the pinned upstream sources.
+"""Verify v11 map, option and facility tables against the pinned upstream sources.
 
 Usage: python3 tools/audit_v11_tables.py /path/to/polishedcrystal
 Optional: append /path/to/old.gbc /path/to/new.gbc to verify assembled sets too.
@@ -12,7 +12,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-from generate_v11_maps import OLD_REV, NEW_REV, read
+from generate_v11_maps import OLD_REV, NEW_REV, generate, read
+
+
+def check_map_table(repo):
+    header = Path(__file__).resolve().parents[1] / "include/patching/Version11Maps.h"
+    actual = header.read_text()
+    assert actual == generate(repo), "Regenerate Version11Maps.h for the audited ROM"
+
+    # Find every old path to the shared upstairs, even if its current map name
+    # no longer contains PokeCenter. Trade and battle rooms use different exits.
+    paths = subprocess.check_output([
+        "git", "-C", str(repo), "grep", "-lE",
+        r"^[[:space:]]*warp_event .* POKECENTER_2F, 1$", OLD_REV, "--", "maps/*.asm",
+    ], text=True).splitlines()
+    centers = {Path(path).stem for path in paths}
+    centers.remove("Route3PokeCenter1F")
+    centers.add("Route3CableCarGate")
+    rows = re.findall(r"^\s+\{.+\}, // (\w+)", actual.split("struct CenterWarp")[1], re.M)
+    assert set(rows) == centers and len(rows) == len(centers), (set(rows) ^ centers)
+    print(f"Map table matches the pinned revisions and covers all {len(rows)} old Center returns")
 
 
 def tiers(source):
@@ -46,6 +65,7 @@ def rom_tiers(path):
 
 def main():
     repo = Path(sys.argv[1])
+    check_map_table(repo)
     before, after = [tiers(read(repo, rev, "data/battle_tower/parties.asm")) for rev in (OLD_REV, NEW_REV)]
     assert [len(tier) for tier in before] == [61, 140, 143, 88]
     assert [len(tier) for tier in after] == [61, 140, 144, 89]

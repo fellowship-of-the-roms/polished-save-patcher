@@ -15,7 +15,7 @@ using namespace pokemon_record;
 
 constexpr uint8_t RAIKOU = 243, SUICUNE = 245;
 constexpr uint8_t FIRST_OLD_TRAINER_ARBOK_FORM = 3, LAST_OLD_TRAINER_ARBOK_FORM = 5;
-constexpr uint8_t GROTTO_POKEMON = 1;
+constexpr uint8_t GROTTO_POKEMON = 1, GROTTO_ITEM = 2, GROTTO_HIDDEN_ITEM = 3;
 constexpr uint8_t BATTLETOWER_RENTALMODE = 0x08;
 constexpr uint8_t RELOAD_MAP = 1 << 1, RELOCATED_RETURN_WARP = 1 << 2;
 constexpr uint8_t NICKNAME_OPTIONS = 0x06, NO_TEXT_PAUSE = 1 << 5;
@@ -89,7 +89,7 @@ void patchMap(SaveBinary& save, uint32_t address) {
 	}
 }
 
-/// The two payload bytes of a GROTTO_POKEMON entry hold species and form.
+/// A species and form share these bytes with the little-endian item ID.
 struct GrottoContents {
 	uint8_t type, species;
 	FormFlags form;
@@ -181,9 +181,13 @@ void Migration::patchPokemon() {
 	});
 	for (auto address = player("wHiddenGrottoContents"); address < player("wLastMapYCoord"); address += sizeof(GrottoContents)) {
 		auto grotto = loadStruct<GrottoContents>(output, address);
-		if (grotto.type == GROTTO_POKEMON && patchArbok(grotto.species, grotto.form)) {
-			writeStruct(output, address, grotto);
-		}
+		if (grotto.type == GROTTO_POKEMON) {
+			if (!patchArbok(grotto.species, grotto.form)) continue;
+		} else if (grotto.type == GROTTO_ITEM || grotto.type == GROTTO_HIDDEN_ITEM) {
+			// Older InitializeHiddenGrotto left register B in the high byte of item IDs.
+			grotto.form.bits = 0;
+		} else continue;
+		writeStruct(output, address, grotto);
 	}
 	patchBoxRecords(target, symbols, [](BoxMon& mon) {
 		// v11 also requires the padding bit following the 16 checksum bits to be zero.

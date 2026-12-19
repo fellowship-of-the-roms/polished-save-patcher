@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 OLD_REV = "3fa43192379df5c3e7b09a08e4d5d79af4f02f42"  # v3.2.3
-NEW_REV = "63c0913792638167fcb4984a5d2c42b81a05718c"  # audited master, SAVE_VERSION 11
+NEW_REV = "1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082"  # audited master, SAVE_VERSION 11
 
 # Renames, merges, and splits. Current-position conversion is deliberately
 # restricted to POKECENTER_2F; these mappings cover persistent map references.
@@ -32,6 +32,8 @@ RENAMES = {
     "ROUTE_16_NORTHWEST": "ROUTE_16_NORTH",
     "ROUTE_17": "ROUTE_17_SOUTH",
     "CELADON_DEPT_STORE_6F": "CELADON_DEPT_STORE_ROOF",
+    "SAFARI_ZONE_WEST_REST_HOUSE_1": "SAFARI_ZONE_WEST_REST_HOUSE",
+    "SAFARI_ZONE_WEST_REST_HOUSE_2": "SAFARI_ZONE_WEST_SECRET_HOUSE",
 }
 
 

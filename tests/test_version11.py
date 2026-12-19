@@ -261,8 +261,8 @@ class Version11Tests(unittest.TestCase):
             data[address], data[address + 9] = 24, 3
             records.append((address + 9, 4))
         address = saved("wHiddenGrottoContents")
-        data[address:address + 6] = bytes((1, 24, 5, 2, 24, 5))
-        records.extend(((address + 2, 6), (address + 5, 5)))
+        data[address:address + 3] = bytes((1, 24, 5))
+        records.append((address + 2, 6))
         for team in range(10):
             for slot in range(6):
                 address = sram("sHallOfFame") + 98 * team + 1 + 16 * slot
@@ -290,6 +290,20 @@ class Version11Tests(unittest.TestCase):
             self.assertEqual(result[address:address + 49], sign_box(expected))
         self.assertEqual(result[bad:bad + 49], data[bad:bad + 49])
 
+    def test_grotto_item_ids_and_neighboring_records(self):
+        start, end = saved("wHiddenGrottoContents"), saved("wLastMapYCoord")
+        self.assertEqual(end - start, 22 * 3)
+        for kind in (0, 1, 2, 3, 4, 255):
+            data = self.base()
+            # Include an item ID matching Arbok. Only actual Pokemon have a form.
+            data[start:end] = bytes((kind, 24, 5)) * 22
+            data[start - 1] = data[end] = 0xad
+            checksum_save(data)
+            result = self.patch(data)
+            high = {1: 6, 2: 0, 3: 0}.get(kind, 5)
+            self.assertEqual(result[start:end], bytes((kind, 24, high)) * 22)
+            self.assertEqual((result[start - 1], result[end]), (0xad, 0xad))
+
     def test_events_defaults_puzzle_and_new_scratch_space(self):
         data = self.base()
         events = saved("wEventFlags")
@@ -308,7 +322,7 @@ class Version11Tests(unittest.TestCase):
         result = self.patch(data)
         for bit in range(606, 621):
             self.assertEqual(getflag(result, events, bit), bit == 620)
-        for bit in range(2259, 2296):
+        for bit in range(2259, 2297):  # includes Goldenrod City's new hidden Silver Leaf
             if bit in (2291, 2292, 2293):  # checked with controlled story evidence below
                 continue
             self.assertEqual(getflag(result, events, bit), bit in (2259, 2261, 2270))
@@ -339,7 +353,7 @@ class Version11Tests(unittest.TestCase):
         self.assertEqual(end - events, 288)
         reserved = {1729, 1730, *range(1860, 1867), 2024, *range(2184, 2188), 2217, 2218, 2239}
         # Puzzle, Eusine, and newly allocated events have their own conversion tests.
-        converted = {*range(606, 621), 2154, 2156, *range(2259, 2296)}
+        converted = {*range(606, 621), 2154, 2156, *range(2259, 2297)}
         for pattern in (0x00, 0xff, 0x55, 0xaa):
             data = self.base()
             data[events:end] = bytes([pattern]) * (end - events)
@@ -347,7 +361,7 @@ class Version11Tests(unittest.TestCase):
             checksum_save(data)
             output = self.patch(data)
             for bit in range(8 * (end - events)):
-                if bit in reserved or bit in range(606, 610) or bit == 2260 or bit >= 2296:
+                if bit in reserved or bit in range(606, 610) or bit == 2260 or bit >= 2297:
                     self.assertFalse(getflag(output, events, bit), bit)
                 elif bit not in converted:
                     self.assertEqual(getflag(output, events, bit), getflag(data, events, bit), bit)
@@ -480,10 +494,30 @@ class Version11Tests(unittest.TestCase):
             result = self.patch(data)
             self.assertEqual(result[address:address + 6], data[address:address + 6])
 
+    def test_route_2_north_and_pewter_group(self):
+        # From the ROM's map constants. Check concrete destinations independently
+        # of the generated translation table, including newly overlapping IDs.
+        data = self.base()
+        references = {
+            "wLastSpawnMapGroup": ((14, 4), (14, 3)),   # Pewter
+            "wRoamMon1MapGroup": ((14, 1), (42, 1)),   # Route 2 North
+            "wRoamMon2MapGroup": ((14, 2), (14, 1)),   # Route 3
+            "wRoamMon3MapGroup": ((14, 9), (14, 5)),   # Snooze house
+            "wYanmaMapGroup": ((14, 10), (14, 9)),     # Museum 1F
+            "wDunsparceMapGroup": ((14, 11), (14, 10)),  # Museum 2F
+        }
+        for name, (old, _) in references.items():
+            data[saved(name):saved(name) + 2] = bytes(old)
+        checksum_save(data)
+        result = self.patch(data)
+        for name, (_, new) in references.items():
+            self.assertEqual(result[saved(name):saved(name) + 2], bytes(new), name)
+
     def test_return_warps_including_removed_snowtop_stairs(self):
         # Old Indigo map 16:3 moved to 16:5; Snowtop 36:5 lost its upstairs.
         for before, after, warp in (((16, 3), (16, 5), 3), ((36, 5), (36, 5), 1),
-                                    ((14, 3), (14, 3), 1), ((0, 0), (11, 24), 4)):
+                                    ((14, 3), (14, 2), 1), ((14, 8), (14, 8), 3),
+                                    ((0, 0), (11, 24), 4)):
             data = self.base()
             data[saved("wJohtoBadges")] |= 4
             data[saved("wBackupMapGroup"):saved("wBackupMapGroup") + 2] = bytes(before)
@@ -495,7 +529,11 @@ class Version11Tests(unittest.TestCase):
             result = self.patch(data)
             self.assertEqual(result[saved("wBackupMapGroup"):saved("wBackupMapGroup") + 2], bytes(after))
             self.assertEqual(result[saved("wBackupWarpNumber")], warp)
-            self.assertEqual(result[saved("wStatusFlags3")], 0xfb if before == (16, 3) else 0xff)
+            self.assertEqual(result[saved("wStatusFlags3")], 0xfb if before in ((16, 3), (14, 8)) else 0xff)
+            if before[0] == 14:
+                outside = (14, 1, 2) if before == (14, 3) else (14, 3, 4)
+                self.assertEqual(tuple(result[saved(n)] for n in
+                                       ("wDigMapGroup", "wDigMapNumber", "wDigWarpNumber")), outside)
             for field in ("wCableCarGatesSceneID", "wSeagallopFerryGatesSceneID"):
                 self.assertEqual(result[saved(field)], 0)
         data[saved("wJohtoBadges")] = 0
