@@ -95,6 +95,14 @@ bool isFlagBitSet(SaveBinary::Iterator &it, uint32_t baseAddress, int bitIndex);
 void remapEventFlags(SourceDest& sd, unsigned sourceBitCount, int destBytes,
                      uint16_t (*mapId)(uint16_t));
 
+struct BillEvents {
+	unsigned neverMet, hiddenInEcruteak;
+};
+inline constexpr BillEvents BILL_V8_V9{1718, 1719}, BILL_V10_V11{1770, 1771};
+
+/// Recover Bill's unclaimed gift after the v7 entrance scene was removed.
+void restoreEcruteakBill(SaveBinary::Iterator& save, uint32_t events, BillEvents bill);
+
 /// Compute the weighted checksum of the 49-byte box record, masking the name high bits.
 uint16_t calculateNewboxChecksum(const SaveBinary& save, uint32_t startAddress);
 

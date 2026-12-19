@@ -56,6 +56,36 @@ class RecoveryTests(unittest.TestCase):
         layout = self.layouts[version]
         return pokemon_save_address(layout, "sMapData") + layout[name][1] - layout["wCurMapData"][1]
 
+    def player_field(self, version, name):
+        layout = self.layouts[version]
+        return pokemon_save_address(layout, "sPlayerData") + layout[name][1] - layout["wPlayerData"][1]
+
+    def test_bill_remains_available_until_eevee_is_received(self):
+        # v7 hid Bill in both places before the discontinued Ecruteak entrance scene.
+        # The same pair of flags can survive a previous upgrade into versions 8–10.
+        def events(version):
+            never_met, hidden = {7: (1698, 1699), 8: (1718, 1719), 9: (1718, 1719),
+                                 10: (1770, 1771), 11: (1770, 1771)}[version]
+            return never_met, hidden, 84  # EVENT_GOT_EEVEE
+
+        for version in range(7, 11):
+            for before, expected in [((1, 1, 0), (1, 0, 0)), ((1, 0, 0), (1, 0, 0)),
+                                     ((0, 1, 1), (0, 1, 1)), ((1, 1, 1), (1, 1, 1))]:
+                data = fixture(version)
+                start = self.player_field(version, "wEventFlags")
+                for bit, value in zip(events(version), before):
+                    pos = start + bit // 8
+                    data[pos] = (data[pos] & ~(1 << (bit % 8))) | (value << (bit % 8))
+                if version == 7:
+                    data[self.player_field(7, "wEcruteakPokecenter1FSceneID")] = int(before != (1, 1, 0))
+                sign_game_data(data, self.layouts[version])
+                for target in range(version + 1, 12):
+                    with self.subTest(version=version, target=target, before=before):
+                        result = self.patch(data, target)
+                        dest = self.player_field(target, "wEventFlags")
+                        actual = tuple(result[dest + bit // 8] >> (bit % 8) & 1 for bit in events(target))
+                        self.assertEqual(actual, expected)
+
     def test_only_shamouti_changes_the_v7_cached_view(self):
         # Visible at (1, 3), including the two v7 changeblock overrides and the stair.
         old = bytes.fromhex("000000000000 0000304a3233 000034353637 000001010101 00003c010145")
@@ -84,7 +114,7 @@ class RecoveryTests(unittest.TestCase):
         for version in (7, 8, 9):
             data = fixture(version)
             layout = self.layouts[version]
-            badges = pokemon_save_address(layout, "sPlayerData") + layout["wJohtoBadges"][1] - layout["wPlayerData"][1]
+            badges = self.player_field(version, "wJohtoBadges")
             data[badges] |= 1 << 2
             for previous, expected, latest in cases:
                 stairs = self.map_field(version, "wBackupWarpNumber")

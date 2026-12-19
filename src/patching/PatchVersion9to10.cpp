@@ -79,6 +79,7 @@ void Migration::patchMagikarpRecord() {
 /// Remap event flags and expand the v9 mail encoding.
 void Migration::patchEventsAndMail() {
 	remapEventFlags(sd, NUM_EVENTS, flag_array(NUM_EVENTS), mapV9EventFlagToV10);
+	restoreEcruteakBill(it10, sym10.getPlayerDataAddress("wEventFlags"), BILL_V10_V11);
 
 	convertMailRecords(sd, convertMailmsgV9toV10);
 }

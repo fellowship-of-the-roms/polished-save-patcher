@@ -243,6 +243,7 @@ void Migration::patchEvents() {
 			if (isFlagBitSet(input, events, bit)) setFlagBit(output, events, bit);
 		}
 	}
+	restoreEcruteakBill(output, events, BILL_V10_V11);
 	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
 	writeFlagBit(output, events, BOULDERS_IN_CIANWOOD_GYM, isFlagBitSet(input, events, BEAT_CHUCK));
 	patchEusine(events);

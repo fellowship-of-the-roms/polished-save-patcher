@@ -82,6 +82,7 @@ void Migration::patchPlayerData() {
 	copyDataBlock(sd, sym8.getPlayerDataAddress("wElmsLabSceneID"), sym9.getPlayerDataAddress("wElmsLabSceneID"), sym8.getPlayerDataAddress("wEventFlags") - sym8.getPlayerDataAddress("wElmsLabSceneID"));
 
 	remapEventFlags(sd, NUM_EVENTS, sym9.getPlayerDataAddress("wCurBox") - sym9.getPlayerDataAddress("wEventFlags"), mapV8EventFlagToV9);
+	restoreEcruteakBill(it9, sym9.getPlayerDataAddress("wEventFlags"), BILL_V8_V9);
 
 	// Copy from [wCurBox, wEmotePal]
 	js_info << "Copying [wCurBox, wEmotePal]" << std::endl;
