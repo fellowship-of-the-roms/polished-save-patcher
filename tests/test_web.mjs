@@ -102,6 +102,22 @@ assert.equal(downloads.length, 1);
 assert.equal(control('patchButton').disabled, true);
 assert.equal(module.FS.analyzePath('/old_save.sav').exists, false);
 
+// Use the same expected bytes as the native CLI, then compare each direct
+// upgrade to v11 with one staged through the historical target.
+function upgrade(input, version) {
+	module.FS.writeFile('/in.sav', input);
+	assert.equal(module.patch_save_js('/in.sav', '/out.sav', version, 0).success, true);
+	assert.equal(module.get_save_version('/out.sav'), version);
+	assert.deepEqual(Buffer.from(module.FS.readFile('/in.sav')), input);
+	return Buffer.from(module.FS.readFile('/out.sav'));
+}
+for (const test of JSON.parse(read('verified_save_manifest.json'))) {
+	const source = read('../' + test.input);
+	const expected = read('../' + test.expected);
+	assert.deepEqual(upgrade(source, test.target_version), expected, test.name);
+	assert.deepEqual(upgrade(source, 11), upgrade(expected, 11), test.name + ' then v11');
+}
+
 // Exercise the public bindings directly, including the six one-off repairs.
 function gameData(save, version, prefix) {
 	const symbols = read(`../resources/version${version}/version${version}.sym`).toString();
