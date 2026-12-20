@@ -6,6 +6,7 @@
 #include "core/EventFlagRange.h"
 #include "core/SymbolDatabaseContents.h"
 #include "core/PokemonRecords.h"
+#include <bitset>
 
 namespace patchVersion10to11Namespace {
 namespace {
@@ -115,6 +116,7 @@ struct Migration {
 	void patchPokemon();
 	bool patchMapWarps();
 	void patchEvents();
+	void recoverLostFossils(uint32_t events);
 	void patchEusine(uint32_t events);
 	void patchScenes();
 	void initializeWeatherAndPalettes();
@@ -223,6 +225,7 @@ void Migration::patchEvents() {
 	const auto events = player("wEventFlags");
 	SourceDest sd{input, output, symbols, symbols}; // The event array kept its address.
 	remapEventFlags<retainedEventRanges>(sd, BILL_V10_V11);
+	recoverLostFossils(events);
 	// Keep defeated Chuck available for his post-battle dialogue and TM reward.
 	writeFlagBit(output, events, BOULDERS_IN_CIANWOOD_GYM, isFlagBitSet(input, events, BEAT_CHUCK));
 	patchEusine(events);
@@ -231,6 +234,51 @@ void Migration::patchEvents() {
 	// The new avatar's time-travel double is never visible for an old avatar.
 	setFlagBit(output, events, CINNABAR_LAB_BETA_EVENT);
 	writeFlagBit(output, events, EMERGENCY_DOOR_EVENT, isFlagBitSet(input, events, EMERGENCY_SWITCH_EVENT));
+}
+
+/// Pewter could take a fossil even when delivery failed. There is no refusal
+/// flag, so reopen only a claimed pickup with neither a catch nor a copy left.
+void Migration::recoverLostFossils(uint32_t events) {
+	constexpr unsigned OMANYTE = 138, KABUTO = 140, AERODACTYL = 142;
+	struct Fossil {
+		uint8_t item;
+		unsigned pickup, species;
+		const char *name, *location;
+	};
+	static constexpr Fossil fossils[] = {
+		{0xf2, 1936, OMANYTE, "Helix Fossil", "on Mt. Moon B2F"},
+		{0xf3, 1937, KABUTO, "Dome Fossil", "on Mt. Moon B2F"},
+		{0xf4, 123, AERODACTYL, "Old Amber", "from the old man in Pewter City"},
+	};
+	const auto caught = pokemon("wPokedexCaught");
+	std::bitset<UINT8_MAX + 1> missing;
+	for (const auto& fossil : fossils) {
+		if (isFlagBitSet(input, events, fossil.pickup) && !isFlagBitSet(input, caught, fossil.species - 1)) {
+			missing.set(fossil.item);
+		}
+	}
+	if (missing.none()) return;
+
+	for (const auto& pocket : {BAG_ITEMS, PC_ITEMS}) {
+		const auto count = source.getByte(player(pocket.count));
+		const auto end = player(pocket.end);
+		auto slot = player(pocket.items);
+		for (unsigned i = 0; i < count && slot + sizeof(ItemPocket::Stack) < end; ++i) {
+			const auto stack = loadStruct<ItemPocket::Stack>(input, slot);
+			if (stack.item == ItemPocket::TERMINATOR) break;
+			if (stack.quantity) missing.reset(stack.item);
+			slot += sizeof(stack);
+		}
+	}
+	if (missing.none()) return;
+	forEachStoredPokemon(source, symbols, BoxLayout::Expanded,
+		[&](const auto& mon, uint32_t, bool) { missing.reset(mon.item); });
+
+	for (const auto& fossil : fossils) {
+		if (!missing.test(fossil.item)) continue;
+		clearFlagBit(output, events, fossil.pickup);
+		js_info << "You can reclaim the " << fossil.name << " " << fossil.location << "." << std::endl;
+	}
 }
 
 /// Infer Eusine's three milestones and visibility from the evidence available in a released save.

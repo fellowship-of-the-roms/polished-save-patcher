@@ -135,7 +135,8 @@ function gameData(save, version, prefix) {
 	}
 	const data = save.subarray(address(prefix + 'GameData'), address(prefix + 'GameDataEnd'));
 	const checksum = address(prefix + 'Checksum');
-	return { data, checksum };
+	const player = name => address(prefix + 'PlayerData') + address(name) - address('wPlayerData');
+	return { data, checksum, player };
 }
 const sum = data => data.reduce((total, byte) => total + byte, 0) & 0xffff;
 function checkCopies(result, version) {
@@ -146,6 +147,24 @@ function checkCopies(result, version) {
 	});
 	assert.deepEqual(primary, backup);
 }
+
+// Simulate losing all three fossils at Pewter. Recovery should produce the
+// same save as upgrading the untouched fixture with all pickups available.
+const lost = fixture(10);
+for (const prefix of ['s', 'sBackup']) {
+	const { data, checksum, player } = gameData(lost, 10, prefix);
+	for (const bit of [1936, 1937, 123]) lost[player('wEventFlags') + (bit >> 3)] |= 1 << (bit & 7);
+	lost.writeUInt16LE(sum(data), checksum);
+}
+const normal = upgrade(fixture(10), 11);
+const log = control('output').children;
+const start = log.length;
+assert.deepEqual(upgrade(lost, 11), normal);
+const messages = log.slice(start).map(line => line.textContent).join('\n');
+assert.match(messages, /Helix Fossil.*Mt\. Moon B2F/);
+assert.match(messages, /Dome Fossil.*Mt\. Moon B2F/);
+assert.match(messages, /Old Amber.*Pewter City/);
+
 for (const [version, type] of [[7, 0], [8, 1], [9, 2], [9, 3], [9, 4], [9, 5], [9, 6]]) {
 	const dest = type ? version : 11;
 	const inputSave = fixture(version);

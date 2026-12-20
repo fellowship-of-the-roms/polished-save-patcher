@@ -33,6 +33,9 @@ def check_event_table(repo):
     assert before[609] == "EVENT_EMERGENCY_SWITCH"
     assert after[610:621] == [f"EVENT_DOOR_{i}_OPEN" for i in range(1, 12)]
     assert after[2296] == "EVENT_GOLDENROD_CITY_HIDDEN_SILVER_LEAF"
+    for events in (before, after):
+        assert events[123] == "EVENT_GOT_OLD_AMBER"
+        assert events[1936:1938] == ["EVENT_MOUNT_MOON_B2F_HELIX_FOSSIL", "EVENT_MOUNT_MOON_B2F_DOME_FOSSIL"]
     print(f"Events: {len(after) - len(reserved)} assigned, {len(reserved)} reserved, one reused name")
 
 

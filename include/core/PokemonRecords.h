@@ -1,24 +1,23 @@
 #pragma once
 
-#include "PatcherConstants.h"
+#include "CommonPatchFunctions.h"
 #include <cstddef>
 #include <functional>
 #include <tuple>
 
 // On-disk records from polishedcrystal's macros/ram.asm. Multi-byte fields
 // are copied as stored. Game IDs and form values are interpreted by each patch.
-class SaveBinary;
-class SymbolDatabase;
-
 namespace pokemon_record {
 
 constexpr unsigned PARTY_LENGTH = 6;
 constexpr uint8_t PLAIN_FORM = 1;
+constexpr uint8_t EGG_SPECIES = 0xff;
 
 /// Second personality byte, shared by party, box, Hall of Fame and roamer records.
 struct FormFlags {
 	static constexpr uint8_t FORM_MASK = 0x1f;
 	static constexpr uint8_t EXT_SPECIES = 0x20;
+	static constexpr uint8_t EGG = 0x40;
 	uint8_t bits;
 
 	/// Read the five-bit form ID without the gender, egg or extended-species flags.
@@ -121,6 +120,44 @@ static_assert(sizeof(Personality) == 2 && offsetof(Personality, form) == 1);
 static_assert(offsetof(BreedMon, personality) == 20 && offsetof(BoxMon, personality) == 20);
 static_assert(offsetof(Roamer, personality) == 8 && offsetof(HallOfFameMon, personality) == 3);
 static_assert(offsetof(BoxMon, nickname) == 32);
+
+enum class BoxLayout { V7, Expanded };
+
+/// Follow the directory restored on Continue, ignoring empty slots and invalid records.
+void forEachBoxedMon(SaveBinary& save, const SymbolDatabase& symbols, BoxLayout layout,
+	const std::function<void(const BoxMon&, uint32_t ot)>& visit);
+
+/// Visit actual party members, deposited parents and boxed Pokémon. The visitor
+/// receives the original record, its trainer name address and whether that name is packed.
+template <typename Visitor>
+void forEachStoredPokemon(SaveBinary& save, const SymbolDatabase& symbols, BoxLayout layout, Visitor visit) {
+	SaveBinary::Iterator cursor(save, 0);
+	const auto pokemon = [&](const char* name) { return symbols.getPokemonDataAddress(name); };
+	const auto record = [&](const auto& mon, uint32_t ot, bool packed) {
+		if (mon.species && mon.species != EGG_SPECIES && !(mon.personality.form.bits & FormFlags::EGG)) {
+			visit(mon, ot, packed);
+		}
+	};
+	const auto party = pokemon("wPartyMons");
+	const auto names = pokemon("wPartyMon1OT");
+	const auto stride = pokemon("wPartyMon2OT") - names;
+	const auto count = save.getByte(pokemon("wPartyCount"));
+	for (unsigned i = 0; i < count && i < PARTY_LENGTH; ++i) {
+		record(loadStruct<BreedMon>(cursor, party + i * sizeof(PartyMon)), names + i * stride, false);
+	}
+	constexpr uint8_t DAYCARE_HAS_MON = 1 << 0;
+	struct DayCare { const char *flags, *mon, *ot; };
+	static constexpr DayCare parents[] = {
+		{"wDayCareMan", "wBreedMon1", "wBreedMon1OT"},
+		{"wDayCareLady", "wBreedMon2", "wBreedMon2OT"},
+	};
+	for (const auto& parent : parents) {
+		if (save.getByte(pokemon(parent.flags)) & DAYCARE_HAS_MON) {
+			record(loadStruct<BreedMon>(cursor, pokemon(parent.mon)), pokemon(parent.ot), false);
+		}
+	}
+	forEachBoxedMon(save, symbols, layout, [&](const BoxMon& mon, uint32_t ot) { record(mon, ot, true); });
+}
 
 /// Visit every checksummed record in all six box regions. When edit returns true,
 /// write the record and rebuild its embedded checksum.

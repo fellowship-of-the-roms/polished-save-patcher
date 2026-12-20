@@ -126,6 +126,10 @@ def check(version, before, after, patcher):
     data = fixture(version)
     if version == 10:
         data[address(source, "wPlayerCaught")] = 0
+        # Check every pickup's original bit mapping. With all species caught,
+        # the independent fossil recovery cases in test_version11 stay inactive.
+        caught, seen = address(source, "wPokedexCaught"), address(source, "wPokedexSeen")
+        data[caught:seen] = b"\xff" * (seen - caught)
     span, dest = event_span(source), event_span(target)
     size = span.stop - span.start
     assert size == dest.stop - dest.start == (len(before) + 7) // 8 == (len(after) + 7) // 8

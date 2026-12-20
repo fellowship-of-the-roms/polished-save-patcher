@@ -32,6 +32,16 @@ bool validateUpstairsSave(const SaveBinary& source, const SymbolDatabase& symbol
 /// Check the saved map against the shared upstairs Pokémon Center location.
 bool checkPokemonCenterUpstairs(const SaveBinary& source, const SymbolDatabase& symbols);
 
+/// Counted inventory pockets store item/quantity pairs followed by one terminator.
+struct ItemPocket {
+	const char *count, *items, *end;
+	static constexpr uint8_t TERMINATOR = 0xff;
+	struct Stack { uint8_t item, quantity; };
+};
+static_assert(sizeof(ItemPocket::Stack) == 2);
+inline constexpr ItemPocket BAG_ITEMS{"wNumItems", "wItems", "wItemsEnd"};
+inline constexpr ItemPocket PC_ITEMS{"wNumPCItems", "wPCItems", "wPCItemsEnd"};
+
 /// mailmsg in macros/ram.asm. The text encoding can change independently of these byte widths.
 #pragma pack(push, 1)
 struct MailMessage {

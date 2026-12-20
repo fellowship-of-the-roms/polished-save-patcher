@@ -9,9 +9,12 @@ Run after building the CLI: python3 tests/test_version11.py [patcher-path]
 import re
 import sys
 import unittest
+from itertools import product
 from pathlib import Path
+from typing import NamedTuple
 
-from save_data import DEFAULT_PATCHER, ROOT, address, box_checksum, convert, fixture, layout_for, sign_box, sign_game_data
+from save_data import (BOX_MON_SIZE, DEFAULT_PATCHER, ROOT, address, box_checksum, convert,
+                       convert_with_log, fixture, layout_for, sign_box, sign_game_data)
 
 
 PATCHER = DEFAULT_PATCHER
@@ -37,6 +40,148 @@ def setflag(data, start, index, value=True):
 
 def checksum_save(data):
     sign_game_data(data, SYM)
+
+
+class Fossil(NamedTuple):
+    item: int
+    pickup: int
+    caught: int
+    name: str
+    location: str
+
+
+HELIX = Fossil(0xf2, 1936, 137, "Helix Fossil", "Mt. Moon B2F")
+DOME = Fossil(0xf3, 1937, 139, "Dome Fossil", "Mt. Moon B2F")
+AMBER = Fossil(0xf4, 123, 141, "Old Amber", "Pewter City")
+FOSSILS = (HELIX, DOME, AMBER)
+
+
+class FossilTests(unittest.TestCase):
+    def setUp(self):
+        self.data = fixture(10)
+        self.events = saved("wEventFlags")
+        self.caught = saved("wPokedexCaught")
+        for fossil in FOSSILS:
+            setflag(self.data, self.events, fossil.pickup)
+            setflag(self.data, self.caught, fossil.caught, False)
+            setflag(self.data, saved("wPokedexSeen"), fossil.caught)
+        for pocket in ("Items", "PCItems"):
+            self.data[saved("wNum" + pocket)] = 0
+            self.data[saved("w" + pocket)] = 0xff
+        self.data[saved("wPartyCount")] = 1
+        self.data[saved("wPartyMon1Item")] = 0
+        for name in ("wDayCareMan", "wDayCareLady"):
+            self.data[saved(name)] = 0
+        size = saved("sNewBoxEnd") - saved("sNewBox1")
+        for name in ("sNewBox1", "sBackupNewBox1"):
+            start = saved(name)
+            self.data[start:start + size] = bytes(size)
+
+    def check_recovery(self, *expected):
+        checksum_save(self.data)
+        result, log = convert_with_log(self.data, 11, PATCHER)
+        for fossil in FOSSILS:
+            claimed = getflag(self.data, self.events, fossil.pickup)
+            self.assertEqual(getflag(result, self.events, fossil.pickup),
+                             claimed and fossil not in expected, fossil.name)
+            self.assertEqual(getflag(result, self.caught, fossil.caught), getflag(self.data, self.caught, fossil.caught))
+            lines = [line for line in log.splitlines() if fossil.name in line]
+            self.assertEqual(len(lines), int(fossil in expected), log)
+            if lines:
+                self.assertIn(fossil.location, lines[0])
+        return result
+
+    def test_only_reopen_lost_pickups_even_with_room_and_seen_entries(self):
+        result = self.check_recovery(*FOSSILS)
+        # Reopening all three must be identical to never having picked them up.
+        for fossil in FOSSILS:
+            setflag(self.data, self.events, fossil.pickup, False)
+        self.assertEqual(result, self.check_recovery())
+
+    def test_independent_claim_catch_and_ownership_checks(self):
+        for fossil in FOSSILS:
+            for claimed, caught, owned in product((False, True), repeat=3):
+                with self.subTest(fossil=fossil.name, claimed=claimed, caught=caught, owned=owned):
+                    for other in FOSSILS:
+                        setflag(self.data, self.events, other.pickup, other != fossil or claimed)
+                        setflag(self.data, self.caught, other.caught, other == fossil and caught)
+                    self.data[saved("wPartyMon1Item")] = fossil.item if owned else 0
+                    lost = claimed and not caught and not owned
+                    self.check_recovery(*(f for f in FOSSILS if f != fossil or lost))
+
+    def test_counted_items_and_last_slots_of_full_pockets(self):
+        for pocket, item in (("Items", HELIX.item), ("PCItems", DOME.item)):
+            start = saved("w" + pocket)
+            end = saved("w" + pocket + "End") - 1
+            count = (end - start) // 2
+            self.data[saved("wNum" + pocket)] = count
+            self.data[start:end] = bytes((1, 1)) * count
+            self.data[end - 2:end + 1] = bytes((item, 1, 0xff))
+        self.check_recovery(AMBER)
+        self.data[saved("wNumItems")] -= 1  # stale pair beyond the count
+        self.data[saved("wPCItemsEnd") - 2] = 0  # no remaining quantity
+        self.check_recovery(*FOSSILS)
+        self.data[saved("wNumItems")] = 0xff
+        self.data[saved("wItems")] = 0xff  # early terminator
+        self.data[saved("wNumPCItems")] = 0xff
+        # Without a terminator, a phantom stack would cross the pocket boundary.
+        end = saved("wPCItemsEnd")
+        self.data[end - 1:end + 1] = bytes((AMBER.item, 1))
+        self.check_recovery(*FOSSILS)
+
+    def test_party_and_day_care_only_count_occupied_slots(self):
+        for mon, item in (("wPartyMon6", HELIX.item), ("wBreedMon1", DOME.item), ("wBreedMon2", AMBER.item)):
+            self.data[saved(mon)] = 25
+            self.data[saved(mon + "Form")] = 1
+            self.data[saved(mon + "Item")] = item
+        self.data[saved("wDayCareMan")] = self.data[saved("wDayCareLady")] = 0x80
+        self.check_recovery(*FOSSILS)
+        self.data[saved("wPartyCount")] = 6
+        self.data[saved("wDayCareLady")] |= 1
+        self.check_recovery(DOME)
+        self.data[saved("wDayCareMan")] |= 1
+        self.check_recovery()
+
+    def test_empty_and_egg_records_cannot_hold_items(self):
+        self.data[saved("wPartyMon1Item")] = HELIX.item
+        for species, form in ((0, 1), (0xff, 1), (25, 0x41)):
+            with self.subTest(species=species, form=form):
+                self.data[saved("wPartyMon1")] = species
+                self.data[saved("wPartyMon1Form")] = form
+                self.check_recovery(*FOSSILS)
+
+    def test_saved_box_references_both_banks_and_all_regions(self):
+        # Entry numbers are one-based across A, B and C. The last slot's bank
+        # bit is in a different byte from the first sixteen.
+        for bank in (1, 2):
+            for region, first, last, fossil in (("A", 1, 167, HELIX), ("B", 168, 195, DOME), ("C", 196, 207, AMBER)):
+                for index in (first, last):
+                    with self.subTest(bank=bank, index=index):
+                        start = saved(f"sBoxMons{bank}{region}Mons") + (index - first) * BOX_MON_SIZE
+                        mon = bytearray(BOX_MON_SIZE)
+                        mon[0], mon[1], mon[21] = 25, fossil.item, 1
+                        self.data[start:start + BOX_MON_SIZE] = sign_box(mon)
+                        self.data[saved("sBackupNewBox20Entries") + 19] = index
+                        setflag(self.data, saved("sBackupNewBox20Banks"), 19, bank == 2)
+                        self.check_recovery(*(f for f in FOSSILS if f != fossil))
+                        self.data[start:start + BOX_MON_SIZE] = bytes(BOX_MON_SIZE)
+
+    def test_ignored_box_records(self):
+        start = saved("sBoxMons1AMons")
+        mon = bytearray(BOX_MON_SIZE)
+        mon[0], mon[1], mon[21] = 25, HELIX.item, 1
+        self.data[start:start + BOX_MON_SIZE] = sign_box(mon)
+        self.data[saved("sNewBox1Entries")] = 1  # unsaved working directory
+        saved_slot = saved("sBackupNewBox1Entries")
+        for index in (0, 208, 255):
+            self.data[saved_slot] = index
+            self.check_recovery(*FOSSILS)
+        self.data[saved_slot] = 1
+        setflag(self.data, saved("sBackupNewBox1Banks"), 0)
+        self.check_recovery(*FOSSILS)
+        setflag(self.data, saved("sBackupNewBox1Banks"), 0, False)
+        self.data[start + 2] ^= 1  # stale checksum
+        self.check_recovery(*FOSSILS)
 
 
 class Version11Tests(unittest.TestCase):
@@ -310,6 +455,9 @@ class Version11Tests(unittest.TestCase):
         converted = {*range(606, 621), 2154, 2156, *range(2259, 2297)}
         for pattern in (0x00, 0xff, 0x55, 0xaa):
             data = self.base()
+            # Exercise the normal retention path for all three pickup flags.
+            for fossil in FOSSILS:
+                setflag(data, saved("wPokedexCaught"), fossil.caught)
             data[events:end] = bytes([pattern]) * (end - events)
             data[events - 1] = data[end] = 0x5a
             checksum_save(data)

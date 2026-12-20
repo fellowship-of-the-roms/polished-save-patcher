@@ -18,6 +18,8 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 
 The browser offers released targets through version 10 by default. Version 11 is available to web testers with a developer code. Keep the original save and patch it again at the official v3.3.0 release to pick up any migration fixes. The CLI defaults to version 11.
 
+If a fossil disappeared at the Pewter Museum, check the conversion log. When upgrading to v11, the patcher can reopen a Helix Fossil or Dome Fossil pickup on Mt. Moon B2F or the Old Amber gift from the old man in Pewter City. You collect the item in the game. The save has no record of a failed revival, so [recovery has limits](docs/v3.3.0-save-audit.md#fossil-recovery).
+
 See the [migration audit](docs/v3.3.0-save-audit.md) for field mappings and the [release review](docs/release-readiness.md) for tests, upstream changes and limitations. Use saves from released versions. Some development ROMs changed saved data without changing the version number.
 
 ## Architecture Overview

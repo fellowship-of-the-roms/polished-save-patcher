@@ -27,6 +27,11 @@ def fixture(version):
 
 def convert(data, target, patcher=DEFAULT_PATCHER, *, success=True):
     """Exercise the CLI on a private copy and check its result, input and trailer."""
+    return convert_with_log(data, target, patcher, success=success)[0]
+
+
+def convert_with_log(data, target, patcher=DEFAULT_PATCHER, *, success=True):
+    """Return the checked conversion and the messages shown to the player."""
     with tempfile.TemporaryDirectory() as directory:
         before, after = Path(directory) / "original.sav", Path(directory) / "converted.sav"
         before.write_bytes(data)
@@ -40,14 +45,14 @@ def convert(data, target, patcher=DEFAULT_PATCHER, *, success=True):
         if (result.returncode == 0) != success or after.exists() != success:
             raise AssertionError(f"Unexpected CLI status {result.returncode}, output={after.exists()}\n{logs}")
         if not success:
-            return None
+            return None, logs
         if "error:" in logs.lower():
             raise AssertionError(logs)
         patched = after.read_bytes()
         if len(patched) != len(data) or patched[SRAM_SIZE:] != data[SRAM_SIZE:]:
             raise AssertionError("Conversion changed the save size or emulator trailer")
         verify_game_data(patched, DEFAULT_TARGET if target is None else int(target))
-        return patched
+        return patched, logs
 
 
 @lru_cache(maxsize=None)

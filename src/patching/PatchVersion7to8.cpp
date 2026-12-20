@@ -14,7 +14,6 @@ namespace patchVersion7to8Namespace {
 namespace {
 constexpr uint8_t UNOWN_V7 = 0xc6;
 constexpr uint8_t MAGIKARP_V7 = 0x81;
-constexpr uint8_t EGG_FLAG = 1 << 6;
 constexpr uint8_t END_OF_TEAM = 0xff;
 constexpr uint8_t END_OF_NAME = 0x53;
 
@@ -105,46 +104,12 @@ bool Migration::matchesTrainer(uint16_t id, uint32_t ot, bool packed) const {
 	return false;
 }
 
-/// A valid checksum alone does not establish that a box slot is occupied.
-/// Released Pokémon can remain in the database until the ROM reuses the entry.
+/// Current party, Day Care and saved box occupants provide dex and trainer evidence.
 void Migration::collectStoredPokemon() {
-	const auto record = [&](const auto& mon, uint32_t ot, bool packed) {
-		if (mon.personality.form.bits & EGG_FLAG) return;
-		evidence.record(mon.species, sourceForm(mon), matchesTrainer(mon.id, ot, packed));
-	};
-	const auto party = sym7.getPokemonDataAddress("wPartyMons");
-	const auto names = sym7.getPokemonDataAddress("wPartyMonOTs");
-	const auto count = source.getByte(sym7.getPokemonDataAddress("wPartyCount"));
-	for (unsigned i = 0; i < count; ++i) {
-		record(loadStruct<breedmon_struct_v8>(it7, party + i * sizeof(party_struct_v8)),
-			names + i * (PLAYER_NAME_LENGTH + 3), false);
-	}
-	constexpr uint8_t DAYCARE_HAS_MON = 1;
-	struct DayCare { const char *flags, *mon, *ot; };
-	static constexpr DayCare parents[] = {
-		{"wDayCareMan", "wBreedMon1", "wBreedMon1OT"},
-		{"wDayCareLady", "wBreedMon2", "wBreedMon2OT"},
-	};
-	for (const auto& parent : parents) {
-		if (source.getByte(sym7.getPokemonDataAddress(parent.flags)) & DAYCARE_HAS_MON) {
-			record(loadStruct<breedmon_struct_v8>(it7, sym7.getPokemonDataAddress(parent.mon)),
-				sym7.getPokemonDataAddress(parent.ot), false);
-		}
-	}
-	// Continue restores the saved directory over any unsaved PC edits.
-	// Interrupted backups are rejected before migration.
-	for (int n = 1; n <= NUM_BOXES_V7; ++n) {
-		const auto entries = sym7.getSRAMAddress("sBackupNewBox" + std::to_string(n));
-		for (int slot = 0; slot < MONS_PER_BOX; ++slot) {
-			const auto index = source.getByte(entries + slot);
-			if (!index || index > MONDB_ENTRIES_V7) continue;
-			const bool second = isFlagBitSet(it7, entries + MONS_PER_BOX, slot);
-			const auto bank = sym7.getSRAMAddress(second ? "sBoxMons2" : "sBoxMons1");
-			const auto address = bank + (index - 1) * sizeof(savemon_struct_v8);
-			if (!newboxChecksumMatches(source, address)) continue;
-			record(loadStruct<savemon_struct_v8>(it7, address), address + offsetof(savemon_struct_v8, ot), true);
-		}
-	}
+	pokemon_record::forEachStoredPokemon(source, sym7, pokemon_record::BoxLayout::V7,
+		[&](const auto& mon, uint32_t ot, bool packed) {
+			evidence.record(mon.species, sourceForm(mon), matchesTrainer(mon.id, ot, packed));
+		});
 }
 
 /// v7 saved a separate ordered list of Unown catches, even after release,
@@ -359,34 +324,33 @@ bool Migration::migrateInventory() {
 
 	// Each counted pocket ends with a single $ff after its (item, quantity) pairs.
 	// Never interpret that byte or the following pocket as another entry.
-	struct Pocket { const char *count, *items, *end; };
-	static constexpr Pocket pockets[] = {
-		{"wNumItems", "wItems", "wItemsEnd"},
+	static constexpr ItemPocket pockets[] = {
+		BAG_ITEMS,
 		{"wNumMedicine", "wMedicine", "wMedicineEnd"},
 		{"wNumBalls", "wBalls", "wBallsEnd"},
 		{"wNumBerries", "wBerries", "wBerriesEnd"},
-		{"wNumPCItems", "wPCItems", "wPCItemsEnd"},
+		PC_ITEMS,
 	};
 	for (const auto& pocket : pockets) {
 		const auto count = source.getByte(sym7.getPlayerDataAddress(pocket.count));
 		const auto from = sym7.getPlayerDataAddress(pocket.items);
 		const auto to = sym8.getPlayerDataAddress(pocket.items);
-		const auto bytes = count * 2u;
+		const auto bytes = count * sizeof(ItemPocket::Stack);
 		if (from + bytes >= sym7.getPlayerDataAddress(pocket.end) || to + bytes >= sym8.getPlayerDataAddress(pocket.end)) {
 			js_error << "Invalid item count in " << pocket.items << "." << std::endl;
 			return false;
 		}
 		target.setByte(sym8.getPlayerDataAddress(pocket.count), count);
-		for (unsigned offset = 0; offset < bytes; offset += 2) {
-			const auto item = mapV7ItemToV8(source.getByte(from + offset));
-			if (item == 0xff) {
+		for (unsigned offset = 0; offset < bytes; offset += sizeof(ItemPocket::Stack)) {
+			auto stack = loadStruct<ItemPocket::Stack>(it7, from + offset);
+			stack.item = mapV7ItemToV8(stack.item);
+			if (stack.item == ItemPocket::TERMINATOR) {
 				js_error << "Invalid item in " << pocket.items << "." << std::endl;
 				return false;
 			}
-			target.setByte(to + offset, item);
-			target.setByte(to + offset + 1, source.getByte(from + offset + 1));
+			writeStruct(it8, to + offset, stack);
 		}
-		target.setByte(to + bytes, 0xff);
+		target.setByte(to + bytes, ItemPocket::TERMINATOR);
 	}
 
 	sd.copyPlayer("wApricorns", "wPokegearFlags");
@@ -575,7 +539,7 @@ void Migration::migrateHallOfFame() {
 		for (auto& mon : record.party) {
 			if (!mon.species || mon.species == END_OF_TEAM) break;
 			// Teams retain form history but omit the original trainer's name.
-			if (record.winCount && !(mon.personality.form.bits & EGG_FLAG)) {
+			if (record.winCount && !(mon.personality.form.bits & pokemon_record::FormFlags::EGG)) {
 				evidence.record(mon.species, mon.personality.form.id(), false);
 			}
 			mon = convertHofmonV7toV8(mon);
