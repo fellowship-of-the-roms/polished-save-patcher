@@ -3,13 +3,14 @@
 
 Usage: python3 tools/audit_v11_tables.py /path/to/polishedcrystal
 Optional: append /path/to/old.gbc /path/to/new.gbc to verify assembled sets too.
+Add --faithful for a pair of Faithful ROMs.
 The ROMs must be built from the pinned revisions with matching .sym files.
 No checkout, network access, or writes are performed.
 """
 
+import argparse
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from event_flags import load_events
@@ -88,7 +89,14 @@ def rom_tiers(path):
 
 
 def main():
-    repo = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("roms", type=Path, nargs="*", metavar="ROM")
+    parser.add_argument("--faithful", action="store_true", help="compare two Faithful ROMs")
+    args = parser.parse_args()
+    if len(args.roms) != 2 and (args.roms or args.faithful):
+        parser.error("supply both the old and new ROM for a binary comparison")
+    repo = args.repo
     check_event_table(repo)
     check_map_table(repo)
     before, after = [tiers(read(repo, rev, "data/battle_tower/parties.asm")) for rev in (OLD_REV, NEW_REV)]
@@ -161,8 +169,13 @@ def main():
             assert status in (0, 1) and (status == 0) == expected, (number, rev, status)
         print(f"PR #{number}: {'already in v3.2.3' if in_old else 'requires v11 audit'}")
 
-    if len(sys.argv) == 4:
-        old_rom, new_rom = map(rom_tiers, map(Path, sys.argv[2:]))
+    if args.roms:
+        old_rom, new_rom = map(rom_tiers, args.roms)
+        # The same named abilities moved from hidden to slot 2. The save
+        # references these sets by tier and index, independent of ability.
+        expected_changes = ["RAICHU, FEMALE"]  # Lightning Rod
+        if args.faithful:
+            expected_changes.insert(0, "MEGANIUM, FEMALE")  # Leaf Guard
         changes = []
         for tier in range(4):
             assert len(old_rom[tier]) == len(before[tier]) and len(new_rom[tier]) == len(after[tier])
@@ -173,11 +186,11 @@ def main():
                     record = record[:1] + bytes((record[1] + 1,)) + record[2:]  # Arbok form insertion
                 assert record[:8] == target[:8], (tier, index, record, target)
                 if record != target:
-                    assert before[tier][index] == "RAICHU, FEMALE"
-                    assert record[8] & 0x1f == target[8] & 0x1f  # same nature
+                    assert before[tier][index] in expected_changes, (tier, index, record, target)
+                    assert record[8] ^ target[8] == 0x20  # only the ability slot changed
                     assert (record[8] & 0x60, target[8] & 0x60) == (0x60, 0x40)
                     changes.append(before[tier][index])
-        assert changes == ["RAICHU, FEMALE"], changes  # Lightning Rod moved from hidden to slot 2
+        assert changes == expected_changes, changes
         print("Built ROMs: all 432 migrated sets retain species/form identity, item, moves and DVs")
         print("Ability-only differences:", changes)
 

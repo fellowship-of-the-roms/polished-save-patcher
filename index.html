@@ -40,7 +40,7 @@
 					</span>
 					(where you normally do link battles/trades).
 				</li>
-				<li>Back up your original save file somewhere safe.</li>
+				<li>Back up your original save file somewhere safe. If you tested 3.3.0 early, patch your original pre-3.3.0 save again. Progress made after that save won’t transfer.</li>
 				<li>Drag and drop your save file into the area below, or click to select your old save file.</li>
 				<li>
 					<b>As soon as you select/drop the file, the tool will read the current save version.</b>
@@ -54,35 +54,14 @@
 		</div>
 		<h2 style="text-align: center; color: #b39ddb; margin-top: 30px;">Supported Versions</h2>
 		<div style="display: flex; justify-content: center; margin-bottom: 20px;">
-			<table style="border-collapse: collapse; width: 80%; background-color: #1e1e1e; border: 1px solid #333; text-align: left; color: #e0e0e0;">
+			<table class="versions" style="border-collapse: collapse; width: 80%; background-color: #1e1e1e; border: 1px solid #333; text-align: left; color: #e0e0e0;">
 				<thead>
 					<tr style="background-color: #2e2e2e;">
-						<th style="padding: 10px; border: 1px solid #555;">Save Version</th>
-						<th style="padding: 10px; border: 1px solid #555;">Canonical Name</th>
+						<th scope="col">Save Version</th>
+						<th scope="col">Canonical Name</th>
 					</tr>
 				</thead>
-				<tbody>
-					<tr>
-						<td style="padding: 10px; border: 1px solid #555;">7</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.0.0-beta</td>
-					</tr>
-					<tr>
-						<td style="padding: 10px; border: 1px solid #555;">8</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.0.0</td>
-					</tr>
-					<tr>
-						<td style="padding: 10px; border: 1px solid #555;">9</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.1.0</td>
-					</tr>
-					<tr>
-						<td style="padding: 10px; border: 1px solid #555;">10</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.2.0–3.2.3</td>
-					</tr>
-					<tr id="testingVersionRow" hidden>
-						<td style="padding: 10px; border: 1px solid #555;">11</td>
-						<td style="padding: 10px; border: 1px solid #555;">3.3.0 (testing only)</td>
-					</tr>
-				</tbody>
+				<tbody id="supportedVersions"></tbody>
 			</table>
 		</div>
 		<div id="dropZone" class="drop-zone" tabindex="0" role="button">
@@ -95,13 +74,6 @@
 		<div id="advancedDisclaimer">
 			Use the advanced patches only when a developer asks you to.
 		</div>
-		<form id="developerForm" hidden>
-			<label for="developerCode">Developer code</label>
-			<input id="developerCode" type="password" autocomplete="off" spellcheck="false" required>
-			<button type="submit">Unlock</button>
-			<span id="codeFeedback" role="status"></span>
-		</form>
-		<p id="testingWarning" class="warning" role="status" hidden><strong>v3.3.0 is for testing only.</strong> Keep a separate copy of your original save. When v3.3.0 is officially released, patch that original again so your save gets any fixes found during testing.</p>
 		<select id="targetVersion" title="Select the version to patch your save file to." disabled></select>
 
 		<button onclick="patchSave()" id="patchButton" disabled>Patch Save</button>
@@ -129,34 +101,42 @@
 		let moduleReady = false;
 		let logMessages = [];
 		let currentSaveVersion = 0;
-		let testingUnlocked = false;
-		const testingPatch = { targetVersion: "11", devType: 0, text: "Version 11 (3.3.0, testing only)" };
-		const testingCodeHash = "5ecd78ae394ce853b65ab1f2dfc016ae08a79582af80ce97b70b8f7a9b65f0fc";
 		let originalFileExtension = '.sav';  // default value in case extraction fails
 
-		// ----- PATCH OPTIONS CONFIGURATION -----
-		// Each entry represents a patch option for a given save version.
-		// The "advanced" flag indicates that the option should only be visible in advanced mode.
-		const PATCH_OPTIONS = {
-			7: [
-				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
-				{ targetVersion: "9", devType: 0, text: "Version 9 (3.1.0)" },
-				{ targetVersion: "8", devType: 0, text: "Version 8 (3.0.0)" }
-			],
+		// One list drives the compatibility table, detected version and upgrade targets.
+		const releases = new Map([
+			[7, '3.0.0-beta'],
+			[8, '3.0.0'],
+			[9, '3.1.0'],
+			[10, '3.2.0–3.2.3'],
+			[11, '3.3.0']
+		]);
+		for (const [version, name] of releases) {
+			const row = document.createElement('tr');
+			for (const value of [version, name]) {
+				const cell = document.createElement('td');
+				cell.textContent = String(value);
+				row.appendChild(cell);
+			}
+			document.getElementById('supportedVersions').appendChild(row);
+		}
+
+		const upgrades = Array.from(releases, ([version, name]) => ({
+			targetVersion: String(version), devType: 0, text: `Version ${version} (${name})`
+		})).reverse();
+
+		// Same-version repairs stay opt-in and follow the normal upgrade choices.
+		const repairs = {
 			8: [
-				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
-				{ targetVersion: "9", devType: 0, text: "Version 9 (3.1.0)" },
-				{ targetVersion: "8", devType: 1, text: "fixVersion8NoForm (ADVANCED)", advanced: true }
+				{ devType: 1, text: 'fixVersion8NoForm' }
 			],
 			9: [
-				{ targetVersion: "10", devType: 0, text: "Version 10 (3.2.0–3.2.3)" },
-				{ targetVersion: "9", devType: 2, text: "fixVersion9RegisteredKeyItems (ADVANCED)", advanced: true },
-				{ targetVersion: "9", devType: 3, text: "fixVersion9PCWarpID (ADVANCED)", advanced: true },
-				{ targetVersion: "9", devType: 4, text: "fixVersion9PGOBattleEvent (ADVANCED)", advanced: true },
-				{ targetVersion: "9", devType: 5, text: "fixVersion9RoamMap (ADVANCED)", advanced: true },
-				{ targetVersion: "9", devType: 6, text: "fixVersion9MagikarpPlainForm (ADVANCED)", advanced: true }
-			],
-			10: []
+				{ devType: 2, text: 'fixVersion9RegisteredKeyItems' },
+				{ devType: 3, text: 'fixVersion9PCWarpID' },
+				{ devType: 4, text: 'fixVersion9PGOBattleEvent' },
+				{ devType: 5, text: 'fixVersion9RoamMap' },
+				{ devType: 6, text: 'fixVersion9MagikarpPlainForm' }
+			]
 		};
 
 		// Helper to create an <option> element from a patch option configuration.
@@ -169,11 +149,13 @@
 		}
 
 		function availablePatches(saveVersion) {
-			const released = PATCH_OPTIONS[saveVersion];
-			if (!released) return [];
-			const advanced = document.getElementById('advancedToggle').checked;
-			const options = released.filter(option => advanced || !option.advanced);
-			if (advanced && testingUnlocked) options.unshift(testingPatch);
+			if (!releases.has(saveVersion)) return [];
+			const options = upgrades.filter(patch => Number(patch.targetVersion) > saveVersion);
+			if (document.getElementById('advancedToggle').checked) {
+				for (const { devType, text } of repairs[saveVersion] || []) {
+					options.push({ targetVersion: String(saveVersion), devType, text: text + ' (ADVANCED)' });
+				}
+			}
 			return options;
 		}
 
@@ -185,8 +167,7 @@
 			for (const patch of patches) targetSelect.appendChild(createOption(patch));
 			if (saveVersion && !patches.length) {
 				const message = document.createElement('option');
-				message.textContent = saveVersion === 10 ? 'Already on the latest released save version'
-					: saveVersion === 11 && testingUnlocked ? 'Already compatible with 3.3.0' : 'No available patch targets';
+				message.textContent = `Already on the latest save version (${releases.get(saveVersion)})`;
 				targetSelect.appendChild(message);
 			}
 			targetSelect.disabled = !patches.length;
@@ -204,35 +185,9 @@
 
 		function toggleAdvancedMode() {
 			const advanced = document.getElementById('advancedToggle').checked;
-			if (!advanced) testingUnlocked = false;
 			document.getElementById('advancedDisclaimer').style.display = advanced ? 'block' : 'none';
-			document.getElementById('developerForm').hidden = !advanced || testingUnlocked;
-			document.getElementById('developerCode').value = '';
-			document.getElementById('codeFeedback').textContent = '';
-			document.getElementById('testingWarning').hidden = !testingUnlocked;
-			document.getElementById('testingVersionRow').hidden = !testingUnlocked;
 			updateTargetVersionOptions(currentSaveVersion);
 		}
-
-		document.getElementById('developerForm').addEventListener('submit', async event => {
-			event.preventDefault();
-			const input = document.getElementById('developerCode');
-			const feedback = document.getElementById('codeFeedback');
-			const code = input.value.trim().toUpperCase();
-			if (!window.crypto?.subtle) {
-				feedback.textContent = 'Open the patcher over HTTPS or on localhost to use a developer code.';
-				return;
-			}
-			const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
-			if (!document.getElementById('advancedToggle').checked || input.value.trim().toUpperCase() !== code) return;
-			const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-			if (hash !== testingCodeHash) {
-				feedback.textContent = 'Unrecognized developer code.';
-				return;
-			}
-			testingUnlocked = true;
-			toggleAdvancedMode();
-		});
 
 		// ----- LOGGING AND INDICATOR HELPERS -----
 		function logMessage(message, type = 'info') {
@@ -318,18 +273,8 @@
 					logMessage('Checking save file version...');
 					updateIndicator('Checking save file version...', 'info');
 					const saveVersion = Module.get_save_version('/old_save.sav');
-					if (saveVersion >= 7 && saveVersion <= 11) {
-						const versionMap = {
-							7: '3.0.0-beta',
-							8: '3.0.0',
-							9: '3.1.0',
-							10: '3.2.0–3.2.3',
-							11: testingUnlocked ? '3.3.0' : ''
-						};
-						const canonicalName = versionMap[saveVersion];
-						const versionDisplay = canonicalName
-							? `${saveVersion} (${canonicalName})`
-							: saveVersion.toString();
+					if (releases.has(saveVersion)) {
+						const versionDisplay = `${saveVersion} (${releases.get(saveVersion)})`;
 						document.getElementById('currentVersion').textContent = 'Current Save Version: ' + versionDisplay;
 						currentSaveVersion = saveVersion;
 						updateTargetVersionOptions(saveVersion);
@@ -381,10 +326,6 @@
 				try {
 					if (oldSaveInput.files[0] !== oldSaveFile || targetSelect.selectedOptions[0] !== selected) return;
 					if (Module.FS.analyzePath(newSavePath).exists) Module.FS.unlink(newSavePath);
-					if (patch === testingPatch) {
-						if (!testingUnlocked) return;
-						logMessage(document.getElementById('testingWarning').textContent, 'warning');
-					}
 					logMessage('Patching save file...');
 					const result = Module.patch_save_js(oldSavePath, newSavePath, Number(patch.targetVersion), patch.devType);
 					if (result.success) {

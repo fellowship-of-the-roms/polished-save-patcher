@@ -8,7 +8,7 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 | 8            | 3.0.0          |
 | 9            | 3.1.x          |
 | 10           | 3.2.0–3.2.3    |
-| 11           | 3.3.0 (testing only) |
+| 11           | 3.3.0          |
 
 ## Features
 
@@ -16,7 +16,9 @@ This project is a WebAssembly-based tool that patches Polished Crystal save file
 - Outputs detailed logs for troubleshooting.
 - Migrates version 10 saves to Polished Crystal 3.3.0 (save version 11), including Arbok forms, Pokédex entries, Fly destinations, map references, and event state.
 
-The browser offers released targets through version 10 by default. Version 11 is available to web testers with a developer code. Keep the original save and patch it again at the official v3.3.0 release to pick up any migration fixes. The CLI defaults to version 11.
+The [web patcher](https://fellowship-of-the-roms.github.io/polished-save-patcher/) and CLI default to save version 11 for Polished Crystal 3.3.0. Save upstairs in a Pokémon Center on your old ROM and back up the original file. Once you load the converted save in 3.3.0, go downstairs before interacting with anything.
+
+**If you tested 3.3.0 early**, patch your original pre-3.3.0 save again to get the release fixes. Progress made after that save cannot be transferred. The patcher blocks repeat conversions of version 11 saves.
 
 If a fossil disappeared at the Pewter Museum, check the conversion log. When upgrading to v11, the patcher can reopen a Helix Fossil or Dome Fossil pickup on Mt. Moon B2F or the Old Amber gift from the old man in Pewter City. You collect the item in the game. The save has no record of a failed revival, so [recovery has limits](docs/v3.3.0-save-audit.md#fossil-recovery).
 

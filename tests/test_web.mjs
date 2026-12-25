@@ -37,8 +37,7 @@ function control(id) {
 const input = control('oldSave');
 const target = control('targetVersion');
 const manual = control('manualDownloadButton');
-function select(version, name = 'player.srm') {
-	const data = fixture(version);
+function select(version, name = 'player.srm', data = fixture(version)) {
 	input.files = [{ name, size: data.length, data }];
 	input.onchange();
 }
@@ -66,7 +65,9 @@ const page = vm.createContext({
 	}
 });
 page.window = page;
-for (const [, script] of build('index.html').toString().matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+const html = build('index.html').toString();
+assert.doesNotMatch(html, /developerCode|testingUnlocked|testing only/i);
+for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
 	vm.runInContext(script, page);
 }
 select(7); // The file picker can finish before WebAssembly loads.
@@ -81,12 +82,15 @@ const ready = new Promise((resolve, reject) => {
 vm.runInContext(build('polished_save_patcher.js').toString(), page, { filename: 'patcher.js' });
 await ready;
 readers.shift()();
-assert.deepEqual(target.children.map(o => o.value), ['10', '9', '8']);
+const targets = () => target.children.map(o => o.value);
+assert.deepEqual(control('supportedVersions').children.at(-1).children.map(td => td.textContent), ['11', '3.3.0']);
+assert.deepEqual(targets(), ['11', '10', '9', '8']);
 page.patchSave();
 await delay(5);
 assert.equal(downloads.length, 1);
 assert.equal(downloads[0][0], 'patched_save.srm');
-assert.deepEqual(Buffer.from(await downloads[0][1].arrayBuffer()), fixture(10));
+const upgraded = Buffer.from(await downloads[0][1].arrayBuffer());
+assert.deepEqual(upgraded, upgrade(fixture(7), 11));
 assert.equal(manual.disabled, false);
 
 select(9);
@@ -96,17 +100,39 @@ page.manualDownload();
 select(10);
 readers.pop()();
 readers.pop()(); // The late v9 read must not replace v10.
-assert.equal(target.disabled, true);
-control('advancedToggle').checked = true;
-page.toggleAdvancedMode();
-assert.equal(target.disabled, true);
-assert.equal(control('testingWarning').hidden, true);
-select(8);
+assert.deepEqual(targets(), ['11']);
+assert.equal(target.children[0].textContent, 'Version 11 (3.3.0)');
+assert.equal(target.disabled, false);
+assert.equal(control('patchButton').disabled, false);
+page.patchSave();
+await delay(5);
+assert.equal(downloads.length, 2);
+assert.deepEqual(Buffer.from(await downloads[1][1].arrayBuffer()), upgrade(fixture(10), 11));
+
+select(11, 'already-patched.sav', upgraded);
 readers.pop()();
+assert.match(control('currentVersion').textContent, /11 \(3\.3\.0\)/);
+assert.equal(target.disabled, true);
+assert.equal(control('patchButton').disabled, true);
+assert.match(target.children[0].textContent, /latest save version/);
+page.patchSave();
+
+for (const [version, normal, repairs] of [[9, ['11', '10'], [2, 3, 4, 5, 6]], [8, ['11', '10', '9'], [1]]]) {
+	select(version);
+	readers.pop()();
+	assert.deepEqual(targets(), normal);
+	control('advancedToggle').checked = true;
+	page.toggleAdvancedMode();
+	assert.deepEqual(target.children.map(o => Number(o.dataset.devtype)), [...normal.map(() => 0), ...repairs]);
+	assert.equal(target.children[0].value, '11');
+	control('advancedToggle').checked = false;
+	page.toggleAdvancedMode();
+	assert.deepEqual(targets(), normal);
+}
 page.patchSave();
 control('resetButton').onclick();
 await delay(5);
-assert.equal(downloads.length, 1);
+assert.equal(downloads.length, 2);
 assert.equal(control('patchButton').disabled, true);
 assert.equal(module.FS.analyzePath('/old_save.sav').exists, false);
 
@@ -147,6 +173,7 @@ function checkCopies(result, version) {
 	});
 	assert.deepEqual(primary, backup);
 }
+checkCopies(upgraded, 11);
 
 // Simulate losing all three fossils at Pewter. Recovery should produce the
 // same save as upgrading the untouched fixture with all pickups available.

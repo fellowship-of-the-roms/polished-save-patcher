@@ -12,7 +12,7 @@ from pathlib import Path
 from rom_source import maps, read
 
 OLD_REV = "3fa43192379df5c3e7b09a08e4d5d79af4f02f42"  # v3.2.3
-NEW_REV = "1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082"  # audited master, SAVE_VERSION 11
+NEW_REV = "7598938197aaf87d917ea72eca1d1f25265ac6f5"  # audited master, SAVE_VERSION 11
 
 # Renames, merges, and splits. Current-position conversion is deliberately
 # restricted to POKECENTER_2F; these mappings cover persistent map references.

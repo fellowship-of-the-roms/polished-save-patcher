@@ -1,12 +1,24 @@
-# Save patcher 1.2.2 release review
+# Save patcher 1.2.3 release review
 
-## Guidance for testers
+## Upgrading to Polished Crystal 3.3.0
 
-Keep your original battery save. **At the official v3.3.0 release, patch that original again.** A fresh v11 conversion can correct old data that is still identifiable, including certain incorrect sprites, default names, Bill’s appearance and a retired Pokédex setting. It cannot reliably reconstruct information that an earlier conversion already discarded. For example, rerun the v7 conversion from the original if a Portrait Mail species or a Gym reward was lost. Doing so starts from that save’s progress.
+Save upstairs in a Pokémon Center using your previous released ROM and keep a backup of the original battery save. Both the [web patcher](https://fellowship-of-the-roms.github.io/polished-save-patcher/) and the CLI default to v11. Load the converted file in 3.3.0 and go downstairs before interacting with anything.
 
-Use a save written upstairs in a Pokémon Center by a released ROM. Exit downstairs immediately after loading the result. Keep each output separate. The web page offers releases through v10 and keeps v11 behind the testing prompt. The CLI defaults to v11. Neither accepts a v11→v11 conversion. The rolling patcher build is a prerelease, independent of the ROM release.
+**Early testers should patch their original pre-3.3.0 save again.** Some development builds changed map IDs while keeping save version 11. A v11 file cannot be converted again. If an earlier migration lost data such as a Portrait Mail species or Gym reward, start with the earliest affected original. Progress made after that save cannot be merged into the result.
 
-## What changed upstream
+## Release check against master
+
+The [27 commits after the previous review](https://github.com/Rangi42/polishedcrystal/compare/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082...7598938197aaf87d917ea72eca1d1f25265ac6f5) changed 142 files. They included 17 merged PRs and 10 direct commits. None of the PRs carried `version/minor`. The v10 → v11 migration still covers the saved data at [`7598938197`](https://github.com/Rangi42/polishedcrystal/tree/7598938197aaf87d917ea72eca1d1f25265ac6f5).
+
+| Area | Release finding |
+| --- | --- |
+| [Portrait Mail](https://github.com/Rangi42/polishedcrystal/pull/1738) | New letters store the form and extended species bit in byte 42 (zero-based), previously padding. Each record still occupies 47 bytes. Older letters have no recorded form, so the ROM uses the ordinary species for the stored low byte. The current holder cannot establish the original portrait. |
+| [Connected maps](https://github.com/Rangi42/polishedcrystal/pull/1760), palettes and [Dojo rematches](https://github.com/Rangi42/polishedcrystal/pull/1759) | Neighboring objects share existing flags. The new matching routine runs on map connections. Continue still rebuilds the map and NPCs. Palette changes leave saved sprite IDs intact. The Dojo reads sprites selected on entry. No event, scene, map or warp renumbering was introduced. |
+| [Battle Tower and Factory](https://github.com/Rangi42/polishedcrystal/pull/1742) | Both records keep their two-byte format. The ROM fixes how it compares and writes them. Older overwritten streaks cannot be reconstructed reliably, so the patcher preserves the stored values. |
+| [Fossil revival](https://github.com/Rangi42/polishedcrystal/pull/1739) | The scientist now takes a fossil only after delivery. The [recovery rule](v3.3.0-save-audit.md#fossil-recovery) still applies to losses on earlier ROMs. |
+| Other changes | Battle, AI, encounters, link checks, field moves, graphics, text and audio changes leave stored item, move, ability, option and progress encodings intact. The Leppa Berry fix preserves the existing packed PP Up bits. |
+
+## Earlier review through `1158aa4d9f`
 
 The [v3.2.3 to master comparison](https://github.com/Rangi42/polishedcrystal/compare/3fa43192379df5c3e7b09a08e4d5d79af4f02f42...1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082) spans **1,133 commits** and **3,532 files** in the endpoint diff. The history inventory includes 3,623 distinct paths, including names that disappeared. Matching GitHub merge commit IDs against that history gave 19 PRs with `version/minor`, 96 without it, and 1,018 commits without a matched PR merge ID. All three groups entered the review. Labels alone would have missed changes.
 
@@ -38,22 +50,28 @@ The four migrations now share checked event ranges, saved-block addressing, reco
 
 ## ROM follow-ups for maintainers
 
-### Before release
+### ROM release checklist
 
 1. **Warn testers about early v11 builds.** The Route 2 change above changed map IDs without a second version bump. It also moved the first [overcast alias](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/data/maps/overcast_maps.asm#L10-L12) from 42 to 43, which changes how the [weather lookup](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/events/overcast.asm#L141-L148) interprets a stored value. The v10 upgrade initializes fresh weather and forces reselection. A previously patched v11 file has no reliable build identifier to distinguish the two meanings. Avoid applying either translation twice.
 2. **Align release metadata.** [The Makefile](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/Makefile#L1-L11) and [CI](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/.github/workflows/build.yml#L10-L13) still specify 3.2.3. Update both, check the header version (`0x32` currently) against release policy and refresh the release links. [SAVE_VERSION](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/misc_constants.asm#L19-L20) is already 11. The [map group count](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/map_constants.asm#L723-L726) assembles to 42. Its comment still says 37.
 
-### Two independent ROM behaviors
+### ROM issues identified during testing
 
 **Ninth NPC trade overlaps Moomoo’s berry counter.** [Jeeves](https://github.com/Rangi42/polishedcrystal/commit/fd86a90a3445484b068693ec9ca5bf2dfd4aaa98) has [trade index 8](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/constants/npc_trade_constants.asm#L16-L27). [The flag array](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/ram/wramx.asm#L1184-L1186) reserves one byte at `$d9e0`, followed by [Moomoo’s counter](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/maps/Route39Barn.asm#L85-L99) at `$d9e1`. [TradeFlagAction](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/events/npc_trade.asm#L74-L81) passes that index to [SmallFlagAction](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/smallflag.asm#L10-L17).
 
 In vibeEmu, start the two bytes at `00 04`. Setting trade 7 gives `80 04`. Checking trade 8 gives false, setting it gives `80 05`, checking gives true and clearing it restores `80 04`. This was a direct routine test. No current map script invokes Jeeves. Before enabling that trade, allocate a separate persistent bit and assert capacity. Growing the array in place would move subsequent saved fields.
 
-**PC Portrait Mail can draw the wrong Pokémon.** [The mail record](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/macros/ram.asm#L195-L205) stores only a one-byte species. [The reader](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail_2.asm#L38-L49) loads that byte from the letter, while [the portrait renderer](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail_2.asm#L497-L506) reads the form and extended species bit from the currently selected party member. [The PC](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail.asm#L391-L397) passes a mailbox index to [ReadMailMessage](https://github.com/Rangi42/polishedcrystal/blob/1158aa4d9fd4d8b54e83fdc76a5ad7ccc5b9d082/engine/pokemon/mail.asm#L74-L81).
+**Portrait Mail was fixed upstream.** [Issue #1724](https://github.com/Rangi42/polishedcrystal/issues/1724) showed that changing party selection could change the picture or cause an invalid lookup. [PR #1738](https://github.com/Rangi42/polishedcrystal/pull/1738) makes the reader use the letter itself and bounds-checks the species. An old letter with species byte `$0f` now consistently shows Beedrill even if the original Pokémon was Togekiss.
 
-In vibeEmu, put identical Portrait Mail in both mailbox copies with species byte `$0f`. With Beedrill and Togekiss in the party, enter `ReadMailMessage` for the first letter, varying `wCurPartyMon`. The same letter rendered Beedrill with form byte `$01` and Togekiss with `$21`. Reversing the party reversed the result. This isolates the rendering path with synthetic v11 data. The historical v7 species conversion fixes the low byte only. Decide how to display letters whose original form is unknown. Retaining full identity for future letters needs a storage plan.
+## Verification for 1.2.3
 
-## Verification
+The assembled Battle Tower sets retain Lightning Rod for Raichu and, in Faithful, Leaf Guard for Meganium. Both abilities moved from the hidden slot to slot 2 in the respective ROM tables. The save stores the set index, so these changes require no additional conversion. Run the binary audit with `--faithful` for Faithful builds.
+
+Both regular and Faithful at `7598938197` retained all 18,399 existing SRAM and saved WRAM symbols compared against the embedded v11 layout. The only new labels in those regions were the form bytes in six party letters and ten mailbox slots, including both copies. In vibeEmu, both builds loaded a newly converted v10 save with valid primary and backup checksums and returned the player to the expected first floor after walking downstairs.
+
+The native suite passed 75 tests and all 12 reference conversions. The WebAssembly checks cover the public v11 default, an already-converted file, historical upgrade choices, all six optional repairs, the testing notice removal and the download lifecycle. Regenerating the map header changed only its source revision. The source audits checked all 25 Pokémon Center returns, 105 scene bindings in 115 maps with scene commands, 432 existing facility sets and 134 trainer indices. All 2,304 stored event bits matched across 14 input patterns at each of the four migration steps.
+
+## Earlier verification for 1.2.2
 
 The [reproducible checks](../README.md#development-and-regression-checks) use the repository’s fixtures, generated boundary cases and the ROM history. Additional local runs used temporary saves and a headless vibeEmu harness. Player files and the emulator harness are excluded from the repository.
 
